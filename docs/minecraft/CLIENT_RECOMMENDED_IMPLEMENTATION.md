@@ -1,25 +1,25 @@
-# NodeStone Compass Protocol (NCP) — 客户端推荐实现 (v0.10.0)
+# NodeStone Compass Protocol (NCP) — 客户端推荐实现 (v0.11.0)
 
 本文档在《概览与最小实现》的基础上，说明客户端接入时的调用约定、批量下载调度、未命中处理、BT 引擎 WebSeed 适配（基于 `libtorrent` 等引擎的 URL 拼接修改）以及可变种子缓存清理实现。
 
 ## 1. 调用约定与缓存生命周期
 
-1. **传入官方源原始 URL**：启动器向 NCP SDK 请求文件时，应传入未经过第三方镜像源（如 BMCLAPI）替换的 Mojang 官方源原始 URL，SDK 内部按 RFC 3986 Section 6.2.2 规范化后计算 `url:<Base64>` 格式的 `NSFID`。
+1. **传入官方源原始 URL**：启动器向 NCP SDK 请求文件时，应传入未经过第三方镜像源（如 BMCLAPI）替换的 Mojang 官方源原始 URL，SDK 内部按 **NCP-URL**（见《协议规范》§3.4）规范化后计算 `url:<Base64>` 格式的 `NSFID`；无法构造 `url:` NSFID（带 Query/Fragment、`%2F` 等）时，回退 HTTPS 直连或由上层改用其它入口。
 2. **下载任意版本前强制先请求该版本的入口 Manifest**：
    由于部分启动器自身带有本地文件缓存（如 `.minecraft/versions/<ver>/<ver>.json` 已在磁盘上），有时会跳过 manifest 直接请求具体的库或资源文件。为保持缓存索引一致并支持大版本可变种子更新，**启动器在下载某个游戏版本的具体资源文件前，必须先通过 SDK 请求一次该版本的 `<version>.json`（以及 `<asset_index>.json`）**。
    * 这样可以确保该版本对应的大版本种子（如 `minecraft-1.21-full`）在下载子文件前必定已完成拉取和 `file tree` 展开；
    * SDK 无需接收额外的入口上下文参数，也无需在子文件未命中时回溯推导入口文件。
-3. **每次拉取 `latest.json` 时清理过期种子引用**：
-   大版本种子（如 `minecraft-1.21-full`）在 Mojang 发布新小版本（如 `1.21.3`）时会重新打包并生成新的 `torrenthash`。客户端每次拉取新 `latest.json` 时，先将本地缓存数据库中不在 `latest.assets.torrents` 里的 `torrenthash` 记录全部删除，再写入新的 `nsci.raw_kv`。下一次启动器按规定前置请求版本 manifest 时，就会自动拉取并展开更新后的大版本种子。
+3. **每次拉取 `latest.json` 时清理过期引用**：
+   大版本种子（如 `minecraft-1.21-full`）在 Mojang 发布新小版本（如 `1.21.3`）时会重新打包并生成新的 InfoHash。客户端每次拉取新 `latest.json` 时，先将本地缓存数据库中不在 `latest.assets.torrents ∪ latest.assets.direct_file` 里的 `target_hash` 记录全部删除，再写入新的 `nsci.raw_kv`。下一次启动器按规定前置请求版本 manifest 时，就会自动拉取并展开更新后的大版本种子。
 4. **种子落盘与 `file tree` 展开在同一事务内提交**：首次下载某个 `.torrent` 文件并落盘时，同步将其 `info["file tree"]` 展开写入本地数据库 `nsci_cache` 表，并在同一事务内将 `torrents_state.is_expanded` 置为 `1`。
 
 ## 2. 批量获取（`nsGetFilesBatch`）
 
 启动器先调用 `nsGetFile` 获取 `<version>.json` 与 `<asset_index>.json`（此时对应的大版本全量种子已下载并展开到 `nsci_cache`），解析出该版本所需的成百上千个 `libraries` 和 `assets` 后，调用批量接口 `nsGetFilesBatch(nsfidList)`：
 
-1. **批量查库**：一次性在本地 `nsci_cache` 表中查询 `nsfidList` 中所有项的 `(torrenthash, rel_path, orig_url)`。若有未命中项，按第 3 节处理；若仍有未命中项则报错或交由启动器回退直连。
-2. **按目标哈希分组**：将命中的请求按 `torrenthash` 聚合为 `Map<torrenthash, List<(NSFID, rel_path, orig_url)>>`。
-3. **按组提交下载**：对每个 `torrenthash` 调用 `nsGetTorrent(latest, torrenthash)`：
+1. **批量查库**：一次性在本地 `nsci_cache` 表中查询 `nsfidList` 中所有项的 `(target_hash, rel_path, orig_url)`。若有未命中项，按第 3 节处理；若仍有未命中项则报错或交由启动器回退直连。
+2. **按目标哈希分组**：将命中的请求按 `target_hash` 聚合为 `Map<target_hash, List<(NSFID, rel_path, orig_url)>>`。
+3. **按组提交下载**：对每个 `target_hash` 调用 `nsGetTorrent(latest, target_hash)`：
    * 若返回 `DeliveryResult::DirectFile(local_path)`，直接映射至 `local_path`。
    * 若返回 `DeliveryResult::Torrent(torrent_meta)`，将该组内的目标文件列表一次性提交给 BT 引擎设置文件下载优先级（只下载当前版本所需的文件，种子内其他小版本的文件优先级设为不下载），由 BT 引擎通过 P2P 与 WebSeed 下载并校验。
 4. **交付结果**：完成后返回 `Map<NSFID, LocalFilePath>`，或通过回调逐个通知上层启动器。
@@ -29,7 +29,7 @@
 在遵循“下载版本前先请求版本 manifest”的前提下，下载子文件时对应的大版本种子均已展开在 `nsci_cache` 中。当 `nsGetFile` 或 `nsGetFilesBatch` 查库未命中时（例如首次请求刚发布的版本 manifest，或上次展开种子时进程异常退出），按以下步骤处理：
 
 1. **检查本地未展开的种子**：扫描 `.nodestone/torrents/` 目录，若存在已落盘但在 `torrents_state` 中 `is_expanded == 0` 的 `.torrent` 文件，补跑一次 `file tree` 展开后再查库。
-2. **刷新 `latest.json`**：若仍未命中，且距离上次拉取 `latest.json` 已超过冷却时间（如 60 秒，或本地缓存为空），从 `provider.urls` 重新拉取一次 `latest.json`（执行过期 `torrenthash` 清理并更新 `nsci.raw_kv` 入口映射），然后重新查库。
+2. **刷新 `latest.json`**：若仍未命中，且距离上次拉取 `latest.json` 已超过冷却时间（如 60 秒，或本地缓存为空），从 `provider.urls` 重新拉取一次 `latest.json`（执行过期 `target_hash` 清理并更新 `nsci.raw_kv` 入口映射），然后重新查库。
 3. **返回未命中错误**：若上述步骤后仍查不到（例如启动器传入了不在官方源内的第三方自定义文件 URL），向上层抛出包含 `(orig_url, nsfid, local_revision)` 的未命中错误，由启动器记录日志并回退至普通 HTTPS 直连下载。
 
 ## 4. WebSeed 实现（修改 BT 引擎 URL 拼接层，支持 Mojang 与 BMCLAPI）
@@ -39,11 +39,11 @@
 在标准 BEP-19（HTTP/FTP Seeding）实现（如原生 `libtorrent-rasterbar`）中：
 * BT 客户端从 `url-list` 中解析目标服务器主机名，并在多文件种子模式下将请求路径拼接为：
   `<url-list>/<info["name"]>/<file_tree_rel_path>`
-* 同时，BT 客户端会对 `<file_tree_rel_path>` 自动执行一次 URL 路径编码（如 `libtorrent::escape_path`）。因此种子 `info["file tree"]` 内必须存储未转义的原始路径段与文件名，不能预先做 URL 编码，否则 `%` 会被二次编码为 `%25`。
+* 同时，BT 客户端会对 `<file_tree_rel_path>` 自动执行一次 URL 路径编码（如 `libtorrent::escape_path`，其保留集为 `/ - _ . ~ ! * ( )` 与字母数字，注意与保留集不含 `/` 的 `escape_string` 不同）。因此种子 `info["file tree"]` 内必须存储未转义的原始路径段与文件名，不能预先做 URL 编码，否则 `%` 会被二次编码为 `%25`。
 
-对于 `minecraft-1.20-full`、`minecraft-1.21-full` 这类包含多个 Mojang 官方域名（`piston-meta.mojang.com`、`piston-data.mojang.com`、`libraries.minecraft.net`、`resources.download.minecraft.net`）的多文件种子，`info["file tree"]` 的第一级目录固定为官方源主机名 `<host>[:<port>]`。
+对于 `minecraft-1.20-full`、`minecraft-1.21-full` 这类包含多个 Mojang 官方域名（`piston-meta.mojang.com`、`piston-data.mojang.com`、`libraries.minecraft.net`、`resources.download.minecraft.net`）的多文件种子，`info["file tree"]` 的第一级目录固定为官方源主机名（不带端口）。
 
-为了让 BT 引擎原生支持跨域名 Mojang 官方源 WebSeed 以及存放在 `info["ns-mirrors"]` 中的 BMCLAPI 镜像源 WebSeed（无需在本地启动额外的 HTTP 代理服务），NodeStone SDK 直接修改底层 BT 引擎（如 `libtorrent`）的 WebSeed URL 组装逻辑。
+为了让 BT 引擎原生支持跨域名 Mojang 官方源 WebSeed 以及存放在 `info["ns-mirrors"]` 中的 BMCLAPI 镜像源 WebSeed（无需在本地启动额外的 HTTP 代理服务），NodeStone SDK 直接修改底层 BT 引擎（如 `libtorrent`）的 WebSeed URL 组装逻辑。这是首选方案；若无法修改 BT 引擎，可参考 §4.3 的本地轻量代理备用方案。
 
 ### 2. BT 引擎（`libtorrent` 等）URL 拼接层修改说明
 
@@ -68,10 +68,10 @@ from urllib.parse import quote
 def build_file_webseed_urls(info: dict, file_tree_segments: list[str]) -> list[str]:
     """
     根据种子的 info['ns-schemes'] 与 info['ns-mirrors']，
-    为 file_tree 中的单个文件（segments = [host_port, seg_1, seg_2, ...]）生成全部 WebSeed URL（官方源 + BMCLAPI 等镜像源）。
+    为 file_tree 中的单个文件（segments = [host, seg_1, seg_2, ...]）生成全部 WebSeed URL（官方源 + BMCLAPI 等镜像源）。
     """
-    host_port = file_tree_segments[0].strip().lower()
-    encoded_subpath = "/".join(quote(seg, safe="-._~") for seg in file_tree_segments[1:])
+    host = file_tree_segments[0].strip().lower()
+    encoded_subpath = "/".join(quote(seg, safe="-._~!*()") for seg in file_tree_segments[1:])
 
     urls = []
 
@@ -82,12 +82,12 @@ def build_file_webseed_urls(info: dict, file_tree_segments: list[str]) -> list[s
     for raw_scheme in schemes:
         clean = raw_scheme.strip().lower().rstrip(":/")
         scheme = f"{clean}://" if clean in ("http", "https") else "https://"
-        urls.append(f"{scheme}{host_port}/{encoded_subpath}")
+        urls.append(f"{scheme}{host}/{encoded_subpath}")
 
     # 2. 拼接 info['ns-mirrors'] 中的 BMCLAPI 等镜像源 WebSeed URL
     mirrors_map = info.get("ns-mirrors") or {}
     if isinstance(mirrors_map, dict):
-        mirror_prefixes = mirrors_map.get(host_port) or []
+        mirror_prefixes = mirrors_map.get(host) or []
         if isinstance(mirror_prefixes, str):
             mirror_prefixes = [mirror_prefixes]
         for prefix in mirror_prefixes:
@@ -97,6 +97,13 @@ def build_file_webseed_urls(info: dict, file_tree_segments: list[str]) -> list[s
 
     return urls
 ```
+
+### 3. 备用方案：本地轻量 WebSeed 代理（无法修改 BT 引擎时）
+
+若启动器无法维护自编译的 BT 引擎，可在本机回环地址启动一个轻量 HTTP 代理，并把顶层 `url-list` 指向它。代理收到 BEP-19 请求 `/<info.name>/<host>/<rel_path>` 后，按 NCP-URL 逐段解码路径、还原出官方源或镜像源 URL，再以 307 重定向到目标地址：
+
+* 监听地址必须绑定回环（`127.0.0.1` / `::1`），端口随机分配；只代理本进程挂载的种子，按 `<info.name>` 与 `<rel_path>` 做白名单校验，禁止任意 URL 透传（防 SSRF）。
+* 这是**次选方案**：它需要额外维护本地进程、端口与生命周期，且不同引擎对 `url-list` 的注入方式不一。它是兼容手段，不是协议合规必需；首选仍是直接修改引擎 WebSeed 拼接层。
 
 ## 5. 本地缓存结构与可变种子清理
 
@@ -114,21 +121,28 @@ CREATE TABLE IF NOT EXISTS meta_state (
     value TEXT NOT NULL
 );
 
--- 2. 本地种子展开状态表（记录每个 torrenthash 的 file tree 是否已展开）
+-- 2. 本地种子展开状态表（记录每个 InfoHash 的 file tree 是否已展开）
 CREATE TABLE IF NOT EXISTS torrents_state (
-    torrenthash TEXT PRIMARY KEY,
+    infohash TEXT PRIMARY KEY,
     is_expanded INTEGER NOT NULL DEFAULT 0, -- 0: 未展开, 1: file tree 已展开至 nsci_cache
     updated_at INTEGER NOT NULL
 );
 
--- 3. NSCI 映射缓存表
+-- 3. NSCI 映射缓存表（target_hash 承载 InfoHash 或 direct_file 的整文件 SHA-256）
 CREATE TABLE IF NOT EXISTS nsci_cache (
     nsfid TEXT PRIMARY KEY,
-    torrenthash TEXT NOT NULL,
+    target_hash TEXT NOT NULL,
     rel_path TEXT,
     orig_url TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_nsci_torrenthash ON nsci_cache(torrenthash);
+CREATE INDEX IF NOT EXISTS idx_nsci_target_hash ON nsci_cache(target_hash);
+
+-- 4. 直出文件本地缓存状态（按 SHA-256 内容寻址，可异步 GC）
+CREATE TABLE IF NOT EXISTS direct_files_state (
+    sha256 TEXT PRIMARY KEY,
+    size INTEGER,
+    last_used_at INTEGER NOT NULL
+);
 ```
 
 ### 2. 拉取 `latest.json` 时的缓存清理与更新
@@ -143,33 +157,37 @@ CREATE INDEX IF NOT EXISTS idx_nsci_torrenthash ON nsci_cache(torrenthash);
 import time
 
 def sync_latest_to_db(latest: dict, db_conn):
-    active_hashes = list((latest.get("assets", {}).get("torrents") or {}).keys())
+    assets = latest.get("assets") or {}
+    torrents = assets.get("torrents") or {}
+    direct = assets.get("direct_file") or {}
+    active_hashes = list(torrents.keys()) + list(direct.keys())  # 两容器并集
+    active_infohashes = list(torrents.keys())                    # 仅种子
     raw_kv = latest.get("nsci", {}).get("raw_kv") or {}
     now_ts = int(time.time())
 
     with db_conn:
-        # 1. 清除本地缓存中所有不在最新 assets.torrents 里的旧 torrenthash 记录
+        # 1. 清除本地缓存中所有不在任一容器里的旧 target_hash 记录
         if active_hashes:
-            placeholders = ",".join("?" for _ in active_hashes)
-            db_conn.execute(
-                f"DELETE FROM nsci_cache WHERE torrenthash NOT IN ({placeholders})",
-                active_hashes,
-            )
-            db_conn.execute(
-                f"DELETE FROM torrents_state WHERE torrenthash NOT IN ({placeholders})",
-                active_hashes,
-            )
+            ph = ",".join("?" for _ in active_hashes)
+            db_conn.execute(f"DELETE FROM nsci_cache WHERE target_hash NOT IN ({ph})", active_hashes)
         else:
             db_conn.execute("DELETE FROM nsci_cache")
+        if active_infohashes:
+            ph = ",".join("?" for _ in active_infohashes)
+            db_conn.execute(f"DELETE FROM torrents_state WHERE infohash NOT IN ({ph})", active_infohashes)
+        else:
             db_conn.execute("DELETE FROM torrents_state")
 
-        # 2. 更新顶层入口映射 nsci.raw_kv
+        # 2. 更新顶层入口映射 nsci.raw_kv（target_hash 变化时清空旧的 rel_path/orig_url）
         db_conn.executemany(
             """
-            INSERT INTO nsci_cache (nsfid, torrenthash)
-            VALUES (?, ?)
+            INSERT INTO nsci_cache (nsfid, target_hash) VALUES (?, ?)
             ON CONFLICT(nsfid) DO UPDATE SET
-                torrenthash = excluded.torrenthash
+                rel_path = CASE WHEN nsci_cache.target_hash = excluded.target_hash
+                                THEN nsci_cache.rel_path ELSE NULL END,
+                orig_url = CASE WHEN nsci_cache.target_hash = excluded.target_hash
+                                THEN nsci_cache.orig_url ELSE NULL END,
+                target_hash = excluded.target_hash
             """,
             list(raw_kv.items()),
         )
@@ -190,14 +208,14 @@ def sync_latest_to_db(latest: dict, db_conn):
 ### 3. 展开种子 `info["file tree"]` 与异步清理磁盘旧种子
 
 * **展开种子写入数据库**：
-  首次获取到某个 `.torrent` 文件时，将展开出的 `(nsfid, torrenthash, rel_path, orig_url)` 与 `torrents_state.is_expanded = 1` 在同一事务中提交：
+  首次获取到某个 `.torrent` 文件时，将展开出的 `(nsfid, target_hash, rel_path, orig_url)` 与 `torrents_state.is_expanded = 1` 在同一事务中提交：
 
 ```python
 import base64
 import time
 from urllib.parse import quote
 
-def expand_filetree_to_db(torrent: dict, torrenthash: str, db_conn):
+def expand_filetree_to_db(torrent: dict, infohash: str, db_conn):
     info = torrent["info"]
     path_segments_list = parse_btv2_file_tree_segments(info["file tree"])
     schemes = info.get("ns-schemes") or ["https://"]
@@ -206,35 +224,35 @@ def expand_filetree_to_db(torrent: dict, torrenthash: str, db_conn):
 
     records = []
     for segments in path_segments_list:
-        host_port = segments[0].strip().lower()
-        rel_path = "/".join([host_port] + segments[1:])
-        encoded_path = "/".join(quote(seg, safe="-._~") for seg in segments[1:])
+        host = segments[0].strip().lower()
+        rel_path = "/".join([host] + segments[1:])
+        encoded_path = "/".join(quote(seg, safe="-._~!*()") for seg in segments[1:])
         for raw_scheme in schemes:
             clean = raw_scheme.strip().lower().rstrip(":/")
             scheme = f"{clean}://" if clean in ("http", "https") else "https://"
-            orig_url = f"{scheme}{host_port}/{encoded_path}"
+            orig_url = f"{scheme}{host}/{encoded_path}"
             b64 = base64.b64encode(orig_url.encode("utf-8")).decode("ascii")
             nsfid = f"url:{b64}"
-            records.append((nsfid, torrenthash, rel_path, orig_url))
+            records.append((nsfid, infohash, rel_path, orig_url))
 
     now_ts = int(time.time())
     with db_conn:
         db_conn.execute(
             """
-            INSERT INTO torrents_state (torrenthash, is_expanded, updated_at)
+            INSERT INTO torrents_state (infohash, is_expanded, updated_at)
             VALUES (?, 1, ?)
-            ON CONFLICT(torrenthash) DO UPDATE SET
+            ON CONFLICT(infohash) DO UPDATE SET
                 is_expanded = 1,
                 updated_at = excluded.updated_at
             """,
-            (torrenthash, now_ts),
+            (infohash, now_ts),
         )
         db_conn.executemany(
             """
-            INSERT INTO nsci_cache (nsfid, torrenthash, rel_path, orig_url)
+            INSERT INTO nsci_cache (nsfid, target_hash, rel_path, orig_url)
             VALUES (?, ?, ?, ?)
             ON CONFLICT(nsfid) DO UPDATE SET
-                torrenthash = excluded.torrenthash,
+                target_hash = excluded.target_hash,
                 rel_path = excluded.rel_path,
                 orig_url = excluded.orig_url
             """,
@@ -242,5 +260,5 @@ def expand_filetree_to_db(torrent: dict, torrenthash: str, db_conn):
         )
 ```
 
-* **磁盘种子文件的异步清理**：
-  数据库中的旧 `torrenthash` 在拉取 `latest.json` 时已同步清除；至于磁盘 `.nodestone/torrents/` 目录下对应的旧 `<torrenthash>.torrent` 文件以及 BT 引擎中挂载的旧任务，无需阻塞清单拉取流程，由客户端在后台空闲或启动时异步扫描 `.nodestone/torrents/`，将文件名不在当前 `torrents_state`（或 `latest.assets.torrents`）中的 `.torrent` 文件卸载并删除即可。
+* **磁盘种子与直出文件的异步清理**：
+  数据库中的旧 `target_hash` 在拉取 `latest.json` 时已同步清除；至于磁盘 `.nodestone/torrents/` 下对应的旧 `<infohash>.torrent` 以及 BT 引擎中挂载的旧任务，无需阻塞清单拉取流程，由客户端在后台空闲或启动时异步扫描并删除不在当前 `torrents_state` 中的 `.torrent`。直出文件按 SHA-256 内容寻址存放在 `.nodestone/files/<sha256>`，可按 `direct_files_state.last_used_at` 做 LRU 异步 GC。

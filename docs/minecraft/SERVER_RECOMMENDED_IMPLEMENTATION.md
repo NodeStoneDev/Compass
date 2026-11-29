@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 服务端推荐实现 (v0.10.0)
+# NodeStone Compass Protocol (NCP) — 服务端推荐实现 (v0.11.0)
 
 本文档说明服务端打包（Packer）、大版本可变种子组织策略、WebSeed 字段（`info["ns-schemes"]` 与 `info["ns-mirrors"]`）写入规范以及 NSCL（`latest.json`）清单构建发布流程。
 
@@ -6,13 +6,13 @@
 
 服务端在构建 `minecraft` 命名空间的分发索引时，将资源划分为「顶层单文件清单」与「大版本全量种子」两类：
 
-### 1. 顶层单文件清单（使用 `raw_file` 内嵌直出）
+### 1. 顶层单文件清单（放入 `assets.direct_file` 内嵌直出）
 
 * **适用对象**：URL 固定、内容随版本发布高频更新、且自身不需要展开下游子文件映射的顶层入口文件（如 Mojang 的 `version_manifest_v2.json`）。
 * **打包方式**：
-  1. 使用 `delivery.integrated.type = "raw_file"` 将文件本体 Base64 编码后内嵌在 `latest.json` 中，不为其生成 `.torrent` 种子。
-  2. 该条目在 `nsci.raw_kv` 中的 Value（Hash）为该文件本体的 64 位小写十六进制整体 SHA-256。
-  3. 任何需要通过种子 `info["file tree"]` 展开下游子文件映射的入口文件（如 `<version>.json`、`<asset_index>.json`），不能使用 `raw_file`，应打入对应的大版本 BT v2 种子中。
+  1. 在 `assets.direct_file` 下以该文件本体的 64 位小写十六进制整体 SHA-256 为 Key 建立条目，`delivery.integrated`（不带 `type`，容器语义决定它是文件本体）将文件 Base64 编码后内嵌在 `latest.json` 中，不为其生成 `.torrent` 种子。
+  2. `nsci.raw_kv` 中以 `url:<Base64>` 把该文件的固定 URL 映射到它的整文件 SHA-256（即该条目在 `assets.direct_file` 中的 Key）。
+  3. 任何需要通过种子 `info["file tree"]` 展开下游子文件映射的入口文件（如 `<version>.json`、`<asset_index>.json`），不能放入 `assets.direct_file`，应打入对应的大版本 BT v2 种子（`assets.torrents`）中。
 
 ### 2. 大版本全量种子（如 `minecraft-1.20-full`、`minecraft-1.21-full`）与可变更新
 
@@ -24,9 +24,9 @@
 * **仍在更新的大版本种子可变机制**：
   * 对于已停止更新的历史大版本（如 `1.12-full`、`1.20-full`），种子内容与 InfoHash v2 保持固定。
   * 对于仍在更新的大版本（例如 `minecraft-1.21-full` 原本包含 `1.21.1` 和 `1.21.2`，随后 Mojang 发布了 `1.21.3`）：
-    1. 服务端将 `1.21.3` 新增或变更的 `<version>.json`、`<asset_index>.json`、`client.jar`、`libraries`、`assets/objects` 并入 `1.21` 大版本目录树，重新生成新的 `minecraft-1.21-full` 种子（得到新的 InfoHash v2 `torrenthash_new`）；
-    2. 在新发布的 `latest.json` 中，将 `1.21.1`、`1.21.2`、`1.21.3` 等所有归属 `1.21` 大版本的入口 manifest（`<version>.json` 与 `<asset_index>.json`）在 `nsci.raw_kv` 中统一指向 `torrenthash_new`；
-    3. 从 `latest.assets.torrents` 中移除已被替代的旧种子 `torrenthash_old`，只保留 `torrenthash_new`。客户端拉取新 `latest.json` 时会自动识别并清除本地缓存中不在 `assets.torrents` 里的 `torrenthash_old`。
+    1. 服务端将 `1.21.3` 新增或变更的 `<version>.json`、`<asset_index>.json`、`client.jar`、`libraries`、`assets/objects` 并入 `1.21` 大版本目录树，重新生成新的 `minecraft-1.21-full` 种子（得到新的 InfoHash v2 `infohash_new`）；
+    2. 在新发布的 `latest.json` 中，将 `1.21.1`、`1.21.2`、`1.21.3` 等所有归属 `1.21` 大版本的入口 manifest（`<version>.json` 与 `<asset_index>.json`）在 `nsci.raw_kv` 中统一指向 `infohash_new`；
+    3. 从 `latest.assets.torrents` 中移除已被替代的旧种子 `infohash_old`，只保留 `infohash_new`。客户端拉取新 `latest.json` 时会自动识别并清除本地缓存中不在 `assets.torrents` 里的 `infohash_old`。
 
 ## 2. BT v2 种子打包规范（Packer 规范）
 
@@ -36,10 +36,10 @@
    * `info["meta version"]` 设为整数 `2`（`i2e`）。
    * `info["name"]` 设为大版本包标识符（如 `minecraft-1.20-full`、`minecraft-1.21-full`），不含路径分隔符 `/`。
    * 种子顶层字典必须包含 `piece layers` 字典（即使所有文件均小于或等于 `piece length`，也须写入空字典 `12:piece layersde`）。
-   * 种子唯一标识（`torrenthash`）为 Bencode 编码后 `info` 字典的 SHA-256 值（64 位小写十六进制字符串）。
+   * 种子唯一标识（`infohash`，即 BT v2 InfoHash）为 Bencode 编码后 `info` 字典的 SHA-256 值（64 位小写十六进制字符串）。
    * Bencode 字典的所有 Key 按原始字节序（Lexicographical Order）排序。
 2. **`info["file tree"]` 目录结构**：
-   * 文件在 `info["file tree"]` 中的**第一级目录固定为官方源经 RFC 3986 Section 6.2.2 规范化后的完整主机名（`<host>[:<port>]`，小写且不含默认端口 `:80` / `:443`）**。
+   * 文件在 `info["file tree"]` 中的**第一级目录固定为官方源经 NCP-URL 规范化（见《协议规范》§3.4）后的主机名（DNS 名或 IPv4，小写、不含端口）**。非默认端口或 IPv6 字面量无法作为第一级主机名，不能放入种子文件树。
    * **后续各级目录与文件名存储百分号解码（Unescaped）后的原始 UTF-8 字符串**（不能将完整 URL 或百分号编码后的文件名直接作为扁平文件名写入，否则 BT 客户端发起 WebSeed 请求时会对 `%` 执行二次转义）。
    * 示例 1：`https://piston-meta.mojang.com/v1/packages/17c54eb33b5d4a8f9c04eb1234567890abcdef01/1.21.4.json`
      在 `file tree` 中的层级为：`piston-meta.mojang.com` -> `v1` -> `packages` -> `17c54eb33b5d4a8f9c04eb1234567890abcdef01` -> `1.21.4.json`。
@@ -58,7 +58,7 @@
        "resources.download.minecraft.net": ["https://bmclapi2.bangbang93.com/assets"]
      }
      ```
-   * **顶层 `url-list`（可选）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodestone.io/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能无需禁用 WebSeed 直接从 Mojang 官方源下载；若未部署该端点，则顶层不写入 `url-list`。
+   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodestone.io/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达 `ns-mirrors`），NCP 客户端不依赖它；若未部署该端点，则顶层不写入 `url-list`。
 4. **Tracker、`.torrent` 直链与做种节点（Seeder）部署**：
    * 种子顶层写入 `announce` 及 `announce-list`（填入官方或镜像源的 Tracker 地址）。
    * 服务端将完整 `.torrent` 文件发布至 CDN 并在 `delivery.url` 中提供直链，同时在发布前确保 Seeder 节点已挂载该完整种子（含 `piece layers`）并处于做种状态。
@@ -67,24 +67,24 @@
 
 服务端在生成 `nsci.raw_kv` 中的 `NSFID` 时，须与客户端及 `info["file tree"]` 还原逻辑保持一致：
 
-1. 对官方原始 URL 按 **RFC 3986 Section 6.2.2** 进行语法规范化，确保种子 `info["file tree"]` 中的路径段与 `info["ns-schemes"]`、第一级主机名拼接出的 `orig_url` 与该规范化 URL 一致。
+1. 对官方原始 URL 按 **NCP-URL**（见《协议规范》§3.4）规范化，确保种子 `info["file tree"]` 中的路径段与 `info["ns-schemes"]`、第一级主机名拼接出的 `orig_url` 与该规范化 URL 一致；无法表示为 `url:` NSFID（带 Query/Fragment 等）的资源，其投递方式由打包方选择（种子或直出文件）。
 2. 将规范化后的 URL 按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行），加上 `url:` 前缀得到 `NSFID`。
 
 ## 4. NSCL（`latest.json`）构建与发布流程
 
 每次服务端检测到上游资源更新（例如 Mojang 发布新小版本，导致 `version_manifest_v2.json` 更新并重新打包了对应大版本的 `minecraft-<major>-full` 种子）时，按以下流程构建并发布 `latest.json`：
 
-1. **组装 `assets.torrents`**：
-   * 为 `version_manifest_v2.json` 计算文件整体 SHA-256，生成 `delivery.integrated`（`"type": "raw_file"`，`"payload"` 为文件 Base64）。
-   * 为当前有效的大版本全量种子写入 `delivery.url`（`.torrent` 文件的 CDN/镜像直链列表）和 `delivery.magnetic`（格式为 `magnet:?xt=urn:btmh:1220<torrenthash>&dn=<url-encoded-name>&tr=<url-encoded-tracker>`，包含至少一个 `&tr=` 参数）。
+1. **组装 `assets`（`assets.torrents` 与 `assets.direct_file` 两个容器）**：
+   * **`assets.direct_file`**：为 `version_manifest_v2.json` 计算文件整体 SHA-256，以该 SHA-256 为 Key 写入 `delivery.integrated`（`"payload"` 为文件 Base64，不带 `type`）。
+   * **`assets.torrents`**：为当前有效的大版本全量种子写入 `delivery.url`（`.torrent` 文件的 CDN/镜像直链列表）和 `delivery.magnetic`（格式为 `magnet:?xt=urn:btmh:1220<infohash>&dn=<url-encoded-name>&tr=<url-encoded-tracker>`，包含至少一个 `&tr=` 参数）。
    * 移除已被新大版本种子替代的旧种子 Hash。
 2. **组装 `nsci.raw_kv`**：
-   * 收录顶层清单（`version_manifest_v2.json`）、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash` 映射，保持 `latest.json` 体积在 20 KB 左右。
+   * 收录顶层清单（`version_manifest_v2.json`）、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash` 映射。由于 `assets.direct_file` 的内嵌载荷计入清单体积，`latest.json` 体积预算约 500 KB，服务端应控制在此量级以内。
 3. **递增 `revision` 与填写元数据**：
-   * `filetype` 设为 `"nscl/v0.10"`。
+   * `filetype` 设为 `"nscl/v0.11"`。
    * `namespace` 设为当前命名空间（如 `"minecraft"`）。
    * `revision` 在上一版已发布清单的基础上单调递增。
    * 填写构建节点标识 `generatedBy` 与 UTC 时间戳 `generateDate`（ISO 8601 格式）。
 4. **minisign 签名与发布**：
    * 使用服务端私钥对生成的 `latest.json` 进行 minisign 签名，生成 `latest.json.minisig`（推荐在 `trusted comment` 中写入 `namespace:<namespace> revision:<revision> date:<generateDate>`）。
-   * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，再将 `latest.json` 与 `latest.json.minisig` 发布到 `/v010/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。
+   * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，再将 `latest.json` 与 `latest.json.minisig` 发布到 `/v011/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。

@@ -1,0 +1,57 @@
+# 变更日志
+
+NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 annotated tag。
+
+## v0.11.0 — 草案（未发布）
+
+在 v0.10.0 基础上做增量调整，重点是直出文件的容器化、URL 规范化的边界补全，以及可变种子成本的显式记录。
+
+- **直出文件独立为 `assets.direct_file` 容器**：`assets.torrents` 只放 BT v2 种子（Key 为 InfoHash），新增 `assets.direct_file` 放直出单文件（Key 为整文件 SHA-256）。两者条目结构一致，都是 `{ delivery: { integrated?, url?, magnetic? } }`；`delivery.integrated` 不再带 `type` 字段，由所在容器决定载荷是 `.torrent` 还是文件本体。`assets.direct_file` 不支持 `magnetic`；同一 Hash 不得同时出现在两容器。
+- **`assets.direct_file` 以整文件 SHA-256 为 Key**：`nsci.raw_kv` 仍以 `url:<Base64>` 把固定 URL 映射到文件的整文件 SHA-256，`assets.direct_file` 再以该 SHA-256 为 Key 给出投递方式。这样固定的兼容 URL 被映射到实际文件，尤其适合带 Query String 或 CDN 签名参数、无法表示为 `url:` 的下载地址（如 CurseForge / Modrinth 的 Mod 下载）。`sha256:<Hex>` 形式的 NSFID 本期仍不启用。
+- **NSCL 体积预算从约 20 KB 调整为约 500 KB**：`assets.direct_file` 的内嵌载荷计入清单体积，服务端应控制在 500 KB 量级以内。
+- **新增 NCP-URL 规范化规则（协议规范 §3.4）**：只针对 URL 的路径与文件名部分做规范化（比 RFC 3986 §6.2.2 更严格），明确拒绝 userinfo、`%2F`/`%5C`/NUL、Windows 非法字符与保留设备名；Query/Fragment 不属于其范围，带 Query/签名参数的资源投递方式（打入种子或作为直出文件）由打包方自行选择。重编码保留集与 `libtorrent` 的 `escape_path` 对齐为 `A-Za-z0-9 - _ . ~ ! * ( )`。
+- **修正 `escape_path` 保留集描述**：原文档误把 `; ? : @ = & , $` 列为 `escape_path` 的保留字符，实际那是 `escape_string` 的行为；`escape_path` 保留 `/ - _ . ~ ! * ( )` 与字母数字，其余（含 `%`、空格、上述符号）均转义。
+- **客户端新增本地轻量代理备用方案**（客户端推荐实现 §4.3）：无法修改 BT 引擎时，可在回环地址跑一个轻量 WebSeed 代理并注入 `url-list`，解码路径后 307 到官方/镜像源。它是次选兼容手段，不是协议合规必需。
+- **服务端 307 网关明确为备用兼容路径**：普通 BT 客户端走顶层 `url-list` 的 307 网关只是兼容方案（只支持官方源、无法表达 `ns-mirrors`、流量全走网关），NCP 客户端不依赖；未部署则不写 `url-list`。
+- **记录可变大版本种子的 churn 成本**：见 [docs/PENDING.md](docs/PENDING.md) 的 P-1，含周期性回源风暴与 BEP-52 per-file merkle root 未被利用等未解问题。
+- **路径版本号升到 `v011`**：清单路径为 `<源>/v011/<namespace>/latest.json`，`filetype` 固定为 `"nscl/v0.11"`。
+
+## v0.10.0 — 2026-11-25
+
+重新梳理种子目录结构与 WebSeed 拼接方式：新增镜像源映射字段，删掉本地代理方案，把打包颗粒度改回大版本全量包。
+
+- 新增 `info["ns-mirrors"]` 镜像源映射（`dict<string, list<string>>`），与 `ns-schemes` 同放 `info` 内，受 InfoHash v2 保护，也能经 BEP-9 `ut_metadata` 传输。
+- 移除 C-1 本地 307 代理，客户端统一走 C-2 引擎 URL 拼接层修改。
+- 恢复大版本全量种子（`minecraft-1.20-full`、`minecraft-1.21-full`）与可变更新机制。
+- 拉取 `latest.json` 即淘汰过期种子：删除 `nsci_cache` 与 `torrents_state` 中不在 `latest.assets.torrents` 里的记录，磁盘旧 `.torrent` 异步清理。
+- 下载任意版本前必须先进版本 Manifest（`<version>.json` / `<asset_index>.json`）。
+- 路径构造补上原因说明：文件树第一级为 `<host>[:<port>]`，后续为百分号解码后的原始 UTF-8 路径段。
+- 路径版本号升到 `v010`，`filetype` 固定为 `"nscl/v0.10"`。
+- 修正规范示例 SHA-256 为 `e64db0fde59206a0cf85c783e644f5e2ffd6a519dbf7d720cc9e5b0ace3d46a4`。
+
+## v0.9.0 — 2026-11-22
+
+打包颗粒度从「版本核心 + 大版本 Assets」收敛为每个游戏版本一个不可变种子，并把 URL 还原、WebSeed 桥接与本地缓存写成可实现规格。
+
+- 打包颗粒度改为按游戏版本（`minecraft-version-<ver>`，`.torrent` 约 300 KB），取消大版本 Assets 聚合种子。
+- `nsci.raw_kv` 精简为 `version_manifest_v2.json` 与各版本 `<version>.json` 两个入口。
+- `raw_file` 不留历史副本，每次请求现场解码校验后交付。
+- 明确路径转义规则：文件树第一级为主机名，后续为百分号解码后的原始 UTF-8；还原时 `quote(seg, safe="-._~")`。
+- `ns-schemes` 移入 `info` 字典，受 InfoHash v2 保护。
+- WebSeed 桥接升级为 307，本地代理路径 `/webseed/<torrenthash>/<info.name>/<rel_path>`。
+- 标准种子必须提供 `delivery.url`，磁力链接为可选能力。
+- 本地缓存落到 SQLite（`meta_state` / `torrents_state` / `nsci_cache`），展开与 `is_expanded = 1` 同事务提交。
+- 路径版本号升到 `v09`，`filetype` 固定为 `"nscl/v0.9"`。
+
+## v0.8.0 — 2026-11-21
+
+- 可变 / 不可变分离的投递策略：`version_manifest_v2.json` 强制 `raw_file` 内嵌直出，不再生成种子。
+- `ns-schemes` 取代 `url-list`，文件树第一级固定为官方主机名。
+- NSFID 规范化收紧：URL 类型 NSFID 编码前必须执行 RFC 3986 §6.2.2 规范化。
+- 交付类型显式化：`DeliveryResult::Torrent` / `DeliveryResult::DirectFile` 两种可辨识类型。
+- 磁力链接强制携带 `&tr=`，并要求实现 BEP-52 `hash request` / `hashes`。
+- 新增客户端与服务端两篇推荐实现文档。
+
+## v0.7.0 Preview — 2026-11（预览）
+
+首个公开预览版，确定 NSCL / NSCI / NSFID 的基本形状：一份签名清单 + 一张 `NSFID → Hash` 索引表 + BT v2 种子分发。工程细节在 v0.8.0 中补齐。
