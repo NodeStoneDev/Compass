@@ -7,7 +7,8 @@ NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 an
 在 v0.10.0 基础上做增量调整，重点是直出文件的容器化、URL 规范化的边界补全，以及可变种子成本的显式记录。
 
 - **直出文件独立为 `assets.direct_file` 容器**：`assets.torrents` 只放 BT v2 种子（Key 为 InfoHash），新增 `assets.direct_file` 放直出单文件（Key 为整文件 SHA-256）。两者条目结构一致，都是 `{ delivery: { integrated?, url?, magnetic? } }`；`delivery.integrated` 不再带 `type` 字段，由所在容器决定载荷是 `.torrent` 还是文件本体。`assets.direct_file` 不支持 `magnetic`；同一 Hash 不得同时出现在两容器。
-- **`assets.direct_file` 以整文件 SHA-256 为 Key**：`nsci.raw_kv` 仍以 `url:<Base64>` 把固定 URL 映射到文件的整文件 SHA-256，`assets.direct_file` 再以该 SHA-256 为 Key 给出投递方式。这样固定的兼容 URL 被映射到实际文件，尤其适合带 Query String 或 CDN 签名参数、无法表示为 `url:` 的下载地址（如 CurseForge / Modrinth 的 Mod 下载）。`sha256:<Hex>` 形式的 NSFID 本期仍不启用。
+- **`assets.direct_file` 以整文件 SHA-256 为 Key**：入口索引文档的 `raw_kv` 以 `url:<Base64>` 把固定 URL 映射到文件的整文件 SHA-256，`assets.direct_file` 再以该 SHA-256 为 Key 给出投递方式。这样固定的兼容 URL 被映射到实际文件，尤其适合带 Query String 或 CDN 签名参数、无法表示为 `url:` 的下载地址（如 CurseForge / Modrinth 的 Mod 下载）。
+- **顶层 `nsci` 收缩为单个指针**：`latest.json` 不再内联 `nsci.raw_kv`，改为 `"nsci": "sha256:<64-hex>"`，指向一条 `assets.direct_file` 条目；该条目投递的入口索引文档形如 `{ "raw_kv": { "NSFID": "Hash" } }`，客户端按 `delivery`（`integrated` 或 `url`）取回并校验整文件 SHA-256 后解析。索引层因此可外置、可换投递方式，新增投递方式或调整映射体积不必改动 NSCL 顶层结构。`sha256:<Hex>` 形式的 NSFID 目前只用于该指针，`raw_kv` 内部仍为 `url:<Base64>`。
 - **NSCL 体积预算从约 20 KB 调整为约 500 KB**：`assets.direct_file` 的内嵌载荷计入清单体积，服务端应控制在 500 KB 量级以内。
 - **新增 NCP-URL 规范化规则（协议规范 §3.4）**：只针对 URL 的路径与文件名部分做规范化（比 RFC 3986 §6.2.2 更严格），明确拒绝 userinfo、`%2F`/`%5C`/NUL、Windows 非法字符与保留设备名；Query/Fragment 不属于其范围，带 Query/签名参数的资源投递方式（打入种子或作为直出文件）由打包方自行选择。重编码保留集与 `libtorrent` 的 `escape_path` 对齐为 `A-Za-z0-9 - _ . ~ ! * ( )`。
 - **修正 `escape_path` 保留集描述**：原文档误把 `; ? : @ = & , $` 列为 `escape_path` 的保留字符，实际那是 `escape_string` 的行为；`escape_path` 保留 `/ - _ . ~ ! * ( )` 与字母数字，其余（含 `%`、空格、上述符号）均转义。

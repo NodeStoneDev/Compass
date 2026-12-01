@@ -2,7 +2,7 @@
 
 ## 1. 为什么把 `nsci` 与 `assets` 分开？
 
-在 `latest.json`（NSCL）中，`nsci.raw_kv` 保存 `NSFID -> Hash` 的入口映射，而 `assets` 下的两个容器分别保存 `InfoHash -> delivery`（`assets.torrents`）与 `整文件 SHA-256 -> delivery`（`assets.direct_file`）。这样拆分为索引层与投递层，主要有四个原因：
+在 `latest.json`（NSCL）中，顶层 `nsci` 只是指向入口索引文档的指针（`sha256:<Hex>`），真正的 `NSFID -> Hash` 入口映射位于该索引文档的 `raw_kv` 中，索引文档本身则作为一条 `assets.direct_file` 条目投递；`assets` 下的两个容器分别保存 `InfoHash -> delivery`（`assets.torrents`）与 `整文件 SHA-256 -> delivery`（`assets.direct_file`）。这样拆分为索引层与投递层，主要有四个原因：
 
 1. **避免冗余**：`delivery` 包含下载地址或内嵌载荷，体积较大；而在大版本合包策略下（例如 `1.21.1`、`1.21.2`、`1.21.3` 等小版本的 `<version>.json` 与 `<asset_index>.json` 均指向同一个 `minecraft-1.21-full` 种子），`nsci` 中有大量 `NSFID` 指向同一个种子 Hash。分开存放可以显著减小 `latest.json` 的体积。
 2. **哈希唯一与校验**：以目标 Hash（BT v2 InfoHash，或 `direct_file` 的整文件 SHA-256）作为关联 Key，具备唯一性和自校验能力。
@@ -20,12 +20,21 @@
 | `revision` | `integer` | 是 | 单调递增的修订号。客户端不接受比本地已缓存版本更小的 `revision`。 |
 | `generatedBy` | `string` | 是 | 生成该清单的节点标识，格式为 `<worker>`（如 `"compass-worker-hk-01"`）。 |
 | `generateDate` | `string` | 是 | 生成时间，采用 ISO 8601 UTC 格式（如 `"2026-11-28T14:00:00Z"`）。 |
-| `nsci.raw_kv` | `object` | 是 | `NSFID -> Hash` 入口映射字典。Key 为 `url:<Base64>`（编码前遵循 **NCP-URL 规范化**，见 §3.4，再按 **RFC 4648** Base64 编码）；Value 为该文件的实际内容标识，即 64 位小写十六进制 BT v2 InfoHash（对应 `assets.torrents`）或整文件 SHA-256（对应 `assets.direct_file`）。`sha256:<Hex>` 格式的 NSFID 尚未启用（见 §5）。 |
+| `nsci` | `string` | 是 | 指向入口索引文档的 NSFID，格式为 `sha256:<64 位小写十六进制整文件 SHA-256>`。该文档是 `assets.direct_file` 中以同一 SHA-256 为 Key 的条目，其内容为 `{ "raw_kv": { "NSFID": "Hash", ... } }`。入口映射不再内联在 `latest.json` 里，按需外置。 |
+| `nsci` 文档的 `raw_kv` | `object` | 是 | `NSFID -> Hash` 入口映射字典。Key 为 `url:<Base64>`（编码前遵循 **NCP-URL 规范化**，见 §3.4，再按 **RFC 4648** Base64 编码）；Value 为该文件的实际内容标识，即 64 位小写十六进制 BT v2 InfoHash（对应 `assets.torrents`）或整文件 SHA-256（对应 `assets.direct_file`）。 |
 | `assets.torrents` | `object` | 是 | `InfoHash -> { delivery }` 字典，描述当前有效 BT v2 种子的获取方式。客户端每次拉取 `latest.json` 时，应将本地缓存中不在 `assets.torrents ∪ assets.direct_file` 里的旧 `target_hash` 记录删除。 |
 | `assets.direct_file` | `object` | 否 | `整文件 SHA-256 -> { delivery }` 字典，描述直出单文件（内嵌或 HTTP 直链）的获取方式；无直出文件时可为空对象 `{}`。Key 为该文件本体的 64 位小写十六进制整体 SHA-256。不支持 `delivery.magnetic`。同一 Hash 不得同时出现在 `assets.torrents` 与 `assets.direct_file` 中（同时出现视为清单无效）。 |
 | `delivery.integrated` | `object` | 否 | 内嵌载荷：`{ "payload": "<Base64>" }`。不带 `type` 字段，**由所在容器决定载荷类型**：位于 `assets.torrents` 时 `payload` 为 `.torrent` 文件内容；位于 `assets.direct_file` 时 `payload` 为文件本体。`assets.direct_file` 的 `integrated` 仅用于无下游子文件依赖的独立单文件（如 `version_manifest_v2.json`），不用于需要通过 `file tree` 展开子文件映射的入口资源（如 `<version>.json` 或 `<asset_index>.json`）。 |
 | `delivery.url` | `list<string>` | 否 | 下载地址列表。位于 `assets.torrents` 时为 `.torrent` 种子文件的 HTTP(S) 直链；位于 `assets.direct_file` 时为文件本体的 HTTP(S) 直链（允许携带 Query String 或短期签名参数，客户端下载后必须校验整文件 SHA-256，遇 401/403/404/410 刷新 `latest.json` 后重试一次）。服务端应优先为标准 BT v2 种子提供 `delivery.url`，使客户端能直接获取包含完整 `piece layers` 的 `.torrent` 文件，在无 P2P Peer 时仅靠 WebSeed 也能完成大于 16 KiB 文件的分块校验。 |
 | `delivery.magnetic` | `string` | 否 | BT v2 磁力链接（`magnet:?xt=urn:btmh:1220<64-hex>&dn=<name>&tr=<tracker_url>...`），应包含至少一个 `&tr=`（Tracker）参数。仅用于 `assets.torrents`；使用磁力链接的客户端需启用 BEP-5 (DHT)、BEP-11 (PEX)、BEP-14 (LSD) 并实现 BEP-52 `hash request` 扩展。 |
+
+**`nsci` 指针与索引文档的解析流程**（所有投递方式统一走这一条路径）：
+
+1. 读取 `latest.nsci`，取其中的 64 位十六进制 SHA-256，在 `assets.direct_file` 中按该 Key 找到对应条目；
+2. 按该条目的 `delivery` 取回索引文档：`integrated` 时从 `latest.json` 内嵌的 `payload` Base64 解码，`url` 时从直链下载；两种方式都必须校验整文件 SHA-256 等于 Step 1 的 Key；
+3. 将索引文档按 JSON 解析，其 `raw_kv` 即 `NSFID -> Hash` 入口映射，写入本地 NSCI 缓存。
+
+因此索引文档是可外置、可换投递方式的：`latest.json` 只保留一个指针与一份 `delivery` 描述，映射本身放进 `direct_file` 容器（内嵌或带 Query/签名的直链皆可），后续新增投递方式或调整映射体积时不必改动 NSCL 的顶层结构。
 
 ## 3. 种子打包与底层协议规范
 
@@ -104,7 +113,8 @@
 以下示例中：
 * `version_manifest_v2.json` 放入 `assets.direct_file`（Key 为整文件 SHA-256 `e64db0fde59206a0cf85c783e644f5e2ffd6a519dbf7d720cc9e5b0ace3d46a4`），采用 `delivery.integrated` 内嵌直出（`integrated` 不带 `type`）。示例载荷 `"eyJ2ZXJzaW9ucyI6W119"` 解码后为 `{"versions":[]}`（15 字节）。
 * `1.21.3.json` 与 `1.21.4.json`（及该大版本下的 `<asset_index>.json`）共同指向大版本全量种子 `minecraft-1.21-full`（InfoHash `3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b`），位于 `assets.torrents`。当后续 Mojang 发布 `1.21.5` 时，服务端重新打包并替换该 Hash，客户端拉取新 `latest.json` 后自动清理不在两容器并集中的旧 Hash。
-* 一个带 Query 签名参数的 Mod 下载示例：`nsci.raw_kv` 用 `url:<Base64>`（基于不带 Query 的固定 URL）映射到整文件 SHA-256，实际带 Query 的下载地址放在 `assets.direct_file` 的 `delivery.url` 中。
+* 一个带 Query 签名参数的 Mod 下载示例：索引文档的 `raw_kv` 用 `url:<Base64>`（基于不带 Query 的固定 URL）映射到整文件 SHA-256，实际带 Query 的下载地址放在 `assets.direct_file` 的 `delivery.url` 中。
+* 入口索引文档（`{"raw_kv":{...}}`，紧凑 JSON 序列化后 716 字节）放在 `assets.direct_file`，Key 为它的整文件 SHA-256 `58f806b1e996bfdfad6c2d3634f327a9427cc1433dbd528aa625bcb79e26af1b`；`latest.nsci` 即 `sha256:<该值>`。示例将其 `payload` 省略为 `"<Base64 of nsci document>"`，实际清单须填入完整 Base64。
 
 ```json
 {
@@ -113,14 +123,7 @@
   "revision": 1110,
   "generatedBy": "compass-worker-hk-01",
   "generateDate": "2026-11-28T14:00:00Z",
-  "nsci": {
-    "raw_kv": {
-      "url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL21jL2dhbWUvdmVyc2lvbl9tYW5pZmVzdF92Mi5qc29u": "e64db0fde59206a0cf85c783e644f5e2ffd6a519dbf7d720cc9e5b0ace3d46a4",
-      "url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL3YxL3BhY2thZ2VzL2EzZjFiMmM0ZDVlNmY3MDg5MWIyYzNkNGU1ZjZhN2I4YzlkMGUxZjIvMS4yMS4zLmpzb24=": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
-      "url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL3YxL3BhY2thZ2VzLzE3YzU0ZWIzM2I1ZDRhOGY5YzA0ZWIxMjM0NTY3ODkwYWJjZGVmMDEvMS4yMS40Lmpzb24=": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
-      "url:aHR0cHM6Ly9jZG4ubm9kZXN0b25lLmlvL21vZHMvZXhhbXBsZS1tb2QtMS4wLmphcg==": "9f2c4a7d1e6b8c0f3a5d7e9b2c4f6a8d0e1f3b5c7d9e1f3a5b7c9d1e3f5a7b9c"
-    }
-  },
+  "nsci": "sha256:58f806b1e996bfdfad6c2d3634f327a9427cc1433dbd528aa625bcb79e26af1b",
   "assets": {
     "torrents": {
       "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b": {
@@ -133,6 +136,13 @@
       }
     },
     "direct_file": {
+      "58f806b1e996bfdfad6c2d3634f327a9427cc1433dbd528aa625bcb79e26af1b": {
+        "delivery": {
+          "integrated": {
+            "payload": "<Base64 of nsci document>"
+          }
+        }
+      },
       "e64db0fde59206a0cf85c783e644f5e2ffd6a519dbf7d720cc9e5b0ace3d46a4": {
         "delivery": {
           "integrated": {
@@ -152,6 +162,19 @@
 }
 ```
 
+上例的入口索引文档（`assets.direct_file` 中 `58f8…af1b` 条目的 payload 解码后）为：
+
+```json
+{
+  "raw_kv": {
+    "url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL21jL2dhbWUvdmVyc2lvbl9tYW5pZmVzdF92Mi5qc29u": "e64db0fde59206a0cf85c783e644f5e2ffd6a519dbf7d720cc9e5b0ace3d46a4",
+    "url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL3YxL3BhY2thZ2VzL2EzZjFiMmM0ZDVlNmY3MDg5MWIyYzNkNGU1ZjZhN2I4YzlkMGUxZjIvMS4yMS4zLmpzb24=": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+    "url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL3YxL3BhY2thZ2VzLzE3YzU0ZWIzM2I1ZDRhOGY5YzA0ZWIxMjM0NTY3ODkwYWJjZGVmMDEvMS4yMS40Lmpzb24=": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+    "url:aHR0cHM6Ly9jZG4ubm9kZXN0b25lLmlvL21vZHMvZXhhbXBsZS1tb2QtMS4wLmphcg==": "9f2c4a7d1e6b8c0f3a5d7e9b2c4f6a8d0e1f3b5c7d9e1f3a5b7c9d1e3f5a7b9c"
+  }
+}
+```
+
 > **附：包含 `info["ns-mirrors"]` 与 `info["ns-schemes"]` 的 BT v2 `.torrent` Bencode 结构对照**
 > 标准 BT v2 `.torrent` 的 `info` 字典内包含以主机名为第一级目录的 `file tree`、`meta version`（`i2e`）、`name`、`ns-mirrors`、`ns-schemes`、`piece length`，顶层包含 `piece layers` 字典（所有字典 Key 按字节序排列）：
 > `d10:created by19:NodeStone Packer v213:creation datei1795264834e4:infod9:file treed22:piston-meta.mojang.comd2:v1d8:packagesd40:17c54eb33b5d4a8f9c04eb1234567890abcdef01d11:1.21.4.jsond0:d6:lengthi28540e11:pieces root32:<32-byte-merkle-root>eeeeeee12:meta versioni2e4:name19:minecraft-1.21-full10:ns-mirrorsd23:libraries.minecraft.netl37:https://bmclapi2.bangbang93.com/mavene22:piston-data.mojang.coml31:https://bmclapi2.bangbang93.come22:piston-meta.mojang.coml31:https://bmclapi2.bangbang93.come32:resources.download.minecraft.netl38:https://bmclapi2.bangbang93.com/assetsee10:ns-schemesl8:https://e12:piece lengthi16384ee12:piece layersdee`
@@ -161,6 +184,6 @@
 ## 5. 未来预留与演进计划
 
 1. **`sha256:<Hex>` 格式的 NSFID**：
-   `sha256:<Hex>` 格式的 NSFID 尚未启用，仅在协议层预留。内容寻址当前由 `assets.direct_file` 容器承担（其 Key 就是整文件 SHA-256），`nsci.raw_kv` 仍以 `url:<Base64>` 把固定 URL 映射到该文件 SHA-256。注意 BT v2 `info["file tree"]` 中记录的 `pieces root` 是按 16 KiB 分块计算的 Merkle 树根哈希，不等于文件整体的线性 SHA-256，因此整文件 SHA-256 不能由种子文件树自动展开，只能由服务端在清单中直接给出或由客户端对已下载文件计算。
+   `sha256:<Hex>` 目前只用于 `latest.nsci` 这个指向入口索引文档的指针；入口映射内部的 NSFID 仍为 `url:<Base64>`。内容寻址由 `assets.direct_file` 容器承担（其 Key 就是整文件 SHA-256）。注意 BT v2 `info["file tree"]` 中记录的 `pieces root` 是按 16 KiB 分块计算的 Merkle 树根哈希，不等于文件整体的线性 SHA-256，因此整文件 SHA-256 不能由种子文件树自动展开，只能由服务端在清单中直接给出或由客户端对已下载文件计算。
 2. **正则表达式格式的 `nsci` 路由规则**：
-   后续考虑在 `nsci` 下引入正则匹配表以进一步减小 `latest.json` 体积。正则规则仅在查找入口时做路由匹配使用，不作为 NSFID 使用，命中或展开后写入本地缓存的仍是具体的 `NSFID -> hash` 映射。
+   后续考虑在 `nsci` 索引文档下引入正则匹配表以进一步减小索引体积。正则规则仅在查找入口时做路由匹配使用，不作为 NSFID 使用，命中或展开后写入本地缓存的仍是具体的 `NSFID -> hash` 映射。

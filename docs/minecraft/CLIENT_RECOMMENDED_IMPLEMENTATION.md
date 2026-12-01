@@ -10,7 +10,7 @@
    * 这样可以确保该版本对应的大版本种子（如 `minecraft-1.21-full`）在下载子文件前必定已完成拉取和 `file tree` 展开；
    * SDK 无需接收额外的入口上下文参数，也无需在子文件未命中时回溯推导入口文件。
 3. **每次拉取 `latest.json` 时清理过期引用**：
-   大版本种子（如 `minecraft-1.21-full`）在 Mojang 发布新小版本（如 `1.21.3`）时会重新打包并生成新的 InfoHash。客户端每次拉取新 `latest.json` 时，先将本地缓存数据库中不在 `latest.assets.torrents ∪ latest.assets.direct_file` 里的 `target_hash` 记录全部删除，再写入新的 `nsci.raw_kv`。下一次启动器按规定前置请求版本 manifest 时，就会自动拉取并展开更新后的大版本种子。
+   大版本种子（如 `minecraft-1.21-full`）在 Mojang 发布新小版本（如 `1.21.3`）时会重新打包并生成新的 InfoHash。客户端每次拉取新 `latest.json` 时，先将本地缓存数据库中不在 `latest.assets.torrents ∪ latest.assets.direct_file` 里的 `target_hash` 记录全部删除，再按 `latest.nsci`（`sha256:<Hex>`）从 `assets.direct_file` 取回入口索引文档并校验整文件 SHA-256，把其中的 `raw_kv` 写入缓存。下一次启动器按规定前置请求版本 manifest 时，就会自动拉取并展开更新后的大版本种子。
 4. **种子落盘与 `file tree` 展开在同一事务内提交**：首次下载某个 `.torrent` 文件并落盘时，同步将其 `info["file tree"]` 展开写入本地数据库 `nsci_cache` 表，并在同一事务内将 `torrents_state.is_expanded` 置为 `1`。
 
 ## 2. 批量获取（`nsGetFilesBatch`）
@@ -29,7 +29,7 @@
 在遵循“下载版本前先请求版本 manifest”的前提下，下载子文件时对应的大版本种子均已展开在 `nsci_cache` 中。当 `nsGetFile` 或 `nsGetFilesBatch` 查库未命中时（例如首次请求刚发布的版本 manifest，或上次展开种子时进程异常退出），按以下步骤处理：
 
 1. **检查本地未展开的种子**：扫描 `.nodestone/torrents/` 目录，若存在已落盘但在 `torrents_state` 中 `is_expanded == 0` 的 `.torrent` 文件，补跑一次 `file tree` 展开后再查库。
-2. **刷新 `latest.json`**：若仍未命中，且距离上次拉取 `latest.json` 已超过冷却时间（如 60 秒，或本地缓存为空），从 `provider.urls` 重新拉取一次 `latest.json`（执行过期 `target_hash` 清理并更新 `nsci.raw_kv` 入口映射），然后重新查库。
+2. **刷新 `latest.json`**：若仍未命中，且距离上次拉取 `latest.json` 已超过冷却时间（如 60 秒，或本地缓存为空），从 `provider.urls` 重新拉取一次 `latest.json`（执行过期 `target_hash` 清理、按 `latest.nsci` 指针重新取回入口索引文档并更新 `raw_kv` 入口映射），然后重新查库。
 3. **返回未命中错误**：若上述步骤后仍查不到（例如启动器传入了不在官方源内的第三方自定义文件 URL），向上层抛出包含 `(orig_url, nsfid, local_revision)` 的未命中错误，由启动器记录日志并回退至普通 HTTPS 直连下载。
 
 ## 4. WebSeed 实现（修改 BT 引擎 URL 拼接层，支持 Mojang 与 BMCLAPI）
@@ -150,11 +150,26 @@ CREATE TABLE IF NOT EXISTS direct_files_state (
 每次拉取并校验通过新的 `latest.json` 时，在同一个数据库事务中执行以下两步：
 1. **删除不在 `latest.assets.torrents` 中的旧种子缓存记录**：
    当某个仍在更新的大版本种子（如 `minecraft-1.21-full`）因 Mojang 发布 `1.21.3` 而被服务端重新打包替换后，旧种子的 Hash 不再出现在 `latest.assets.torrents` 中。直接通过 `NOT IN` 将旧 Hash 从 `nsci_cache` 和 `torrents_state` 中删除，即可一次性清除该旧种子的所有入口和已展开的子文件引用。
-2. **写入最新的 `nsci.raw_kv` 入口映射**：
-   将 `latest.nsci.raw_kv` 按 Upsert 写入 `nsci_cache`（保留未变种子的已有 `rel_path` 与 `orig_url`）。
+2. **写入最新的入口映射**：
+   按 `latest.nsci` 指针取回入口索引文档（若该条目是 `delivery.integrated`，直接从内嵌 `payload` 解码；否则走 `delivery.url` 下载），校验整文件 SHA-256 与指针一致，再把文档内的 `raw_kv` 按 Upsert 写入 `nsci_cache`（保留未变种子的已有 `rel_path` 与 `orig_url`）。
 
 ```python
+import base64
+import hashlib
+import json
 import time
+import urllib.request
+
+def http_get_first(urls: list) -> bytes:
+    """按顺序尝试 url 列表，返回第一个成功响应的字节流。"""
+    last_exc = None
+    for url in urls or []:
+        try:
+            with urllib.request.urlopen(url, timeout=15) as resp:
+                return resp.read()
+        except Exception as exc:  # 401/403/404/410 等由上层刷新 latest.json 后重试
+            last_exc = exc
+    raise RuntimeError(f"all urls failed: {urls}") from last_exc
 
 def sync_latest_to_db(latest: dict, db_conn):
     assets = latest.get("assets") or {}
@@ -162,7 +177,7 @@ def sync_latest_to_db(latest: dict, db_conn):
     direct = assets.get("direct_file") or {}
     active_hashes = list(torrents.keys()) + list(direct.keys())  # 两容器并集
     active_infohashes = list(torrents.keys())                    # 仅种子
-    raw_kv = latest.get("nsci", {}).get("raw_kv") or {}
+    raw_kv = fetch_nsci_raw_kv(latest, assets)  # 见下：按 latest["nsci"] 指针从 direct_file 取回
     now_ts = int(time.time())
 
     with db_conn:
@@ -178,7 +193,7 @@ def sync_latest_to_db(latest: dict, db_conn):
         else:
             db_conn.execute("DELETE FROM torrents_state")
 
-        # 2. 更新顶层入口映射 nsci.raw_kv（target_hash 变化时清空旧的 rel_path/orig_url）
+        # 2. 更新入口映射（经 latest.nsci 指针取回的 raw_kv；target_hash 变化时清空旧的 rel_path/orig_url）
         db_conn.executemany(
             """
             INSERT INTO nsci_cache (nsfid, target_hash) VALUES (?, ?)
@@ -203,6 +218,28 @@ def sync_latest_to_db(latest: dict, db_conn):
                 ("last_fetched_at", str(now_ts)),
             ],
         )
+
+def fetch_nsci_raw_kv(latest: dict, assets: dict) -> dict:
+    """按 latest["nsci"] 指针从 assets.direct_file 取回入口索引文档，返回其 raw_kv。"""
+    pointer = latest["nsci"]                      # "sha256:<64-hex>"
+    scheme, _, expect = pointer.partition(":")
+    if scheme != "sha256" or len(expect) != 64:
+        raise ValueError(f"invalid nsci pointer: {pointer}")
+    key = expect.lower()
+
+    entry = (assets.get("direct_file") or {}).get(key)
+    if entry is None:
+        raise KeyError(f"nsci document {key} missing from assets.direct_file")
+
+    delivery = entry.get("delivery") or {}
+    if "integrated" in delivery:
+        blob = base64.b64decode(delivery["integrated"]["payload"])
+    else:
+        blob = http_get_first(delivery["url"])    # 401/403/404/410 时刷新 latest.json 后重试一次
+    if hashlib.sha256(blob).hexdigest() != key:
+        raise ValueError(f"nsci document checksum mismatch: {key}")
+
+    return (json.loads(blob).get("raw_kv") or {})
 ```
 
 ### 3. 展开种子 `info["file tree"]` 与异步清理磁盘旧种子

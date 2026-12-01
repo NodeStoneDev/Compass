@@ -11,7 +11,7 @@
 * **适用对象**：URL 固定、内容随版本发布高频更新、且自身不需要展开下游子文件映射的顶层入口文件（如 Mojang 的 `version_manifest_v2.json`）。
 * **打包方式**：
   1. 在 `assets.direct_file` 下以该文件本体的 64 位小写十六进制整体 SHA-256 为 Key 建立条目，`delivery.integrated`（不带 `type`，容器语义决定它是文件本体）将文件 Base64 编码后内嵌在 `latest.json` 中，不为其生成 `.torrent` 种子。
-  2. `nsci.raw_kv` 中以 `url:<Base64>` 把该文件的固定 URL 映射到它的整文件 SHA-256（即该条目在 `assets.direct_file` 中的 Key）。
+  2. 入口索引文档的 `raw_kv` 中以 `url:<Base64>` 把该文件的固定 URL 映射到它的整文件 SHA-256（即该条目在 `assets.direct_file` 中的 Key）。
   3. 任何需要通过种子 `info["file tree"]` 展开下游子文件映射的入口文件（如 `<version>.json`、`<asset_index>.json`），不能放入 `assets.direct_file`，应打入对应的大版本 BT v2 种子（`assets.torrents`）中。
 
 ### 2. 大版本全量种子（如 `minecraft-1.20-full`、`minecraft-1.21-full`）与可变更新
@@ -20,12 +20,12 @@
 
 * **打包范围（`minecraft-<major>-full`）**：
   * 包含该大版本下所有已发布小版本（例如 `1.21`、`1.21.1`、`1.21.2`、`1.21.3`、`1.21.4` 等）的 `<version>.json`、`<asset_index>.json`、`client.jar`、全部依赖的 `libraries` 以及全部关联的 `assets/objects` 资源文件。
-  * 在 `latest.json` 的 `nsci.raw_kv` 中，将该大版本下所有小版本的 `<version>.json` 和 `<asset_index>.json` 的 `NSFID` 均指向该大版本全量种子的 InfoHash v2。
+  * 在入口索引文档的 `raw_kv` 中，将该大版本下所有小版本的 `<version>.json` 和 `<asset_index>.json` 的 `NSFID` 均指向该大版本全量种子的 InfoHash v2。
 * **仍在更新的大版本种子可变机制**：
   * 对于已停止更新的历史大版本（如 `1.12-full`、`1.20-full`），种子内容与 InfoHash v2 保持固定。
   * 对于仍在更新的大版本（例如 `minecraft-1.21-full` 原本包含 `1.21.1` 和 `1.21.2`，随后 Mojang 发布了 `1.21.3`）：
     1. 服务端将 `1.21.3` 新增或变更的 `<version>.json`、`<asset_index>.json`、`client.jar`、`libraries`、`assets/objects` 并入 `1.21` 大版本目录树，重新生成新的 `minecraft-1.21-full` 种子（得到新的 InfoHash v2 `infohash_new`）；
-    2. 在新发布的 `latest.json` 中，将 `1.21.1`、`1.21.2`、`1.21.3` 等所有归属 `1.21` 大版本的入口 manifest（`<version>.json` 与 `<asset_index>.json`）在 `nsci.raw_kv` 中统一指向 `infohash_new`；
+    2. 在新发布的 `latest.json` 中，将 `1.21.1`、`1.21.2`、`1.21.3` 等所有归属 `1.21` 大版本的入口 manifest（`<version>.json` 与 `<asset_index>.json`）在入口索引文档的 `raw_kv` 中统一指向 `infohash_new`；
     3. 从 `latest.assets.torrents` 中移除已被替代的旧种子 `infohash_old`，只保留 `infohash_new`。客户端拉取新 `latest.json` 时会自动识别并清除本地缓存中不在 `assets.torrents` 里的 `infohash_old`。
 
 ## 2. BT v2 种子打包规范（Packer 规范）
@@ -65,7 +65,7 @@
 
 ## 3. URL 规范化与 NSFID 生成
 
-服务端在生成 `nsci.raw_kv` 中的 `NSFID` 时，须与客户端及 `info["file tree"]` 还原逻辑保持一致：
+服务端在生成入口索引文档 `raw_kv` 中的 `NSFID` 时，须与客户端及 `info["file tree"]` 还原逻辑保持一致：
 
 1. 对官方原始 URL 按 **NCP-URL**（见《协议规范》§3.4）规范化，确保种子 `info["file tree"]` 中的路径段与 `info["ns-schemes"]`、第一级主机名拼接出的 `orig_url` 与该规范化 URL 一致；无法表示为 `url:` NSFID（带 Query/Fragment 等）的资源，其投递方式由打包方选择（种子或直出文件）。
 2. 将规范化后的 URL 按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行），加上 `url:` 前缀得到 `NSFID`。
@@ -78,8 +78,10 @@
    * **`assets.direct_file`**：为 `version_manifest_v2.json` 计算文件整体 SHA-256，以该 SHA-256 为 Key 写入 `delivery.integrated`（`"payload"` 为文件 Base64，不带 `type`）。
    * **`assets.torrents`**：为当前有效的大版本全量种子写入 `delivery.url`（`.torrent` 文件的 CDN/镜像直链列表）和 `delivery.magnetic`（格式为 `magnet:?xt=urn:btmh:1220<infohash>&dn=<url-encoded-name>&tr=<url-encoded-tracker>`，包含至少一个 `&tr=` 参数）。
    * 移除已被新大版本种子替代的旧种子 Hash。
-2. **组装 `nsci.raw_kv`**：
-   * 收录顶层清单（`version_manifest_v2.json`）、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash` 映射。由于 `assets.direct_file` 的内嵌载荷计入清单体积，`latest.json` 体积预算约 500 KB，服务端应控制在此量级以内。
+2. **组装入口索引文档与 `nsci` 指针**：
+   * 生成入口索引文档 `{ "raw_kv": { "NSFID": "Hash", ... } }`，收录顶层清单（`version_manifest_v2.json`）、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash` 映射；该文档即映射层，必要时可外置而不改动 NSCL 顶层结构。
+   * 对索引文档做紧凑 JSON 序列化，计算其整文件 SHA-256，以该 SHA-256 为 Key 在 `assets.direct_file` 中写入 `delivery`（内嵌 `integrated` 或带签名参数的 `url` 皆可），并把 `latest.json` 顶层 `nsci` 设为 `sha256:<该 SHA-256>`。
+   * 由于索引文档与 `assets.direct_file` 的内嵌载荷计入清单体积，`latest.json` 体积预算约 500 KB，服务端应控制在此量级以内。
 3. **递增 `revision` 与填写元数据**：
    * `filetype` 设为 `"nscl/v0.11"`。
    * `namespace` 设为当前命名空间（如 `"minecraft"`）。

@@ -11,29 +11,32 @@
 
 * **NSCL**（NodeStone Compass List）：元数据清单文件（`latest.json`），体积约 500 KB，包含入口索引映射与种子/直出文件获取方式。
 * **NSCI**（NodeStone Compass Index）：`NSFID -> Target Hash` 的映射表。
-* **NSFID**（NodeStone File ID）：文件唯一标识，采用 `url:<Base64>` 格式（`sha256:<Hex>` 格式为未来预留，尚未启用）。
+* **NSFID**（NodeStone File ID）：文件唯一标识，入口映射内部采用 `url:<Base64>` 格式；`sha256:<Hex>` 用于 `latest.nsci` 指针。
 
 ### 工作流程
 
-启动器先从 NodeStone 官方源或镜像源下载 `latest.json`（约 500 KB），校验 minisign 签名和 `revision` 版本号后，清理本地缓存中已不在 `latest.assets.torrents` 与 `latest.assets.direct_file` 里的旧记录，再将 `nsci.raw_kv` 映射写入本地 NSCI 缓存。
+启动器先从 NodeStone 官方源或镜像源下载 `latest.json`（约 500 KB），校验 minisign 签名和 `revision` 版本号后，清理本地缓存中已不在 `latest.assets.torrents` 与 `latest.assets.direct_file` 里的旧记录，再按 `latest.nsci` 指针从 `assets.direct_file` 取回入口索引文档，把其中的 `raw_kv` 映射写入本地 NSCI 缓存。
 
 打包 Minecraft 资源时，服务端采用以下划分方式：
 
 * **顶层版本清单（如 `version_manifest_v2.json`）**：放入 `assets.direct_file`（Key 为整文件 SHA-256），采用 `delivery.integrated` 内嵌直出，不生成 `.torrent` 种子；`integrated` 不带 `type`，容器语义决定它是文件本体。客户端请求时直接从 `latest.json` 解码并校验 SHA-256 后交付。
 * **大版本全量包（如 `minecraft-1.20-full`、`minecraft-1.21-full`）**：按大版本将该系列所有小版本的 `<version>.json`、`<asset_index>.json`、`client.jar`、`libraries` 以及关联的 `assets/objects` 全部打包到一个 BitTorrent v2 种子中，放在 `assets.torrents`，以 InfoHash v2 为 Key。
 * **种子可变与滚动更新**：对于仍在更新的大版本（例如 `1.21-full` 已包含 `1.21.1` 和 `1.21.2`，随后 Mojang 发布了 `1.21.3`），服务端会重新打包 `1.21-full` 种子并更新 `latest.json`。客户端拉取新 `latest.json` 时，只要把本地缓存中不在 `latest.assets.torrents`（及 `latest.assets.direct_file`）里的旧 Hash 删除即可。该策略的周期性回源成本尚未解决，见 [PENDING.md](PENDING.md) 的 P-1。
-* **前置拉取版本 Manifest 约定**：`latest.json` 的 `nsci.raw_kv` 仅收录 `version_manifest_v2.json`、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash`。启动器在下载任意游戏版本的具体文件前，**必须先通过 SDK 请求一次该版本的 `<version>.json`（及 `<asset_index>.json`）**，由 SDK 自动拉取对应的大版本种子并将 `info["file tree"]` 中的子文件映射展开到本地缓存。
+* **前置拉取版本 Manifest 约定**：入口索引文档的 `raw_kv`（经 `latest.nsci` 由 `assets.direct_file` 取回）仅收录 `version_manifest_v2.json`、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash`。启动器在下载任意游戏版本的具体文件前，**必须先通过 SDK 请求一次该版本的 `<version>.json`（及 `<asset_index>.json`）**，由 SDK 自动拉取对应的大版本种子并将 `info["file tree"]` 中的子文件映射展开到本地缓存。
 
 ```
 预配置 (provider.urls / namespace / minisign_keys / version_manifest 的 NSFID)
  │
  ▼ 1. 拉取并校验 latest.json + minisign + revision
 NSCL (latest.json)
- ├─ nsci.raw_kv        : NSFID -> Hash (64-hex BT v2 InfoHash 或 direct_file 的整文件 SHA-256)
- ├─ assets.torrents    : InfoHash -> delivery (integrated / url / magnetic)
- └─ assets.direct_file : SHA-256  -> delivery (integrated / url)
+ ├─ nsci                : sha256:<Hex>，指向入口索引文档
+ ├─ assets.torrents     : InfoHash -> delivery (integrated / url / magnetic)
+ └─ assets.direct_file  : SHA-256 -> delivery (integrated / url)
  │
- ▼ 2. 删除本地缓存中不在任一容器里的旧 Hash，再合并 nsci.raw_kv
+ ▼ 2. 按 nsci 指针在 direct_file 中取回入口索引文档（校验整文件 SHA-256），再合并其 raw_kv
+入口索引文档 (raw_kv: NSFID -> Hash，64-hex BT v2 InfoHash 或 direct_file 的整文件 SHA-256)
+ │
+ ▼ 3. 删除本地缓存中不在任一容器里的旧 Hash，写入 NSCI 缓存
 本地 NSCI 缓存 (NSFID -> Target Hash)
  │
  ├─► 请求 version_manifest_v2.json (命中 direct_file)
@@ -60,7 +63,7 @@ NSCL (latest.json)
 * **格式 1**：`url:<Base64(NCP-URL 规范化后的 URL)>`
   * 例如 `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` 编码后为：
     `url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL21jL2dhbWUvdmVyc2lvbl9tYW5pZmVzdF92Mi5qc29u`
-* **格式 2（未来预留，尚未启用）**：`sha256:<64 位小写十六进制整文件 SHA-256>`。内容寻址由 `assets.direct_file` 承担（Key 即整文件 SHA-256），不需要再用 `sha256:` 形式的 NSFID。
+* **格式 2**：`sha256:<64 位小写十六进制整文件 SHA-256>`。用于 `latest` 顶层的 `nsci` 指针，指向入口索引文档本身（该文档以同一 SHA-256 为 Key 存放在 `assets.direct_file`）。入口映射内部的 NSFID 仍为格式 1。
 
 ### 3. 获取与校验索引
 
@@ -72,7 +75,7 @@ NSCL (latest.json)
    * `revision` 大于或等于本地已缓存的 `revision`。
 4. **淘汰过期种子并更新本地缓存**：
    * 对比本地缓存中的 `target_hash` 与 `latest.assets.torrents ∪ latest.assets.direct_file` 的 Key 集合，将不在并集中的记录从本地缓存表中全部删除（磁盘上的旧 `.torrent` 与直出文件可异步清理）。
-   * 读取 `latest.nsci.raw_kv`，将 `NSFID -> Hash` 键值对写入本地 NSCI 缓存（重复 Key 即更新 `target_hash`；若 Hash 变化，应清空旧的 `rel_path`/`orig_url`）。
+   * 读取 `latest.nsci` 指针，按 §2 格式 2 定位 `assets.direct_file` 条目，取回入口索引文档并校验其整文件 SHA-256，再把其中的 `raw_kv` 写为 `NSFID -> Hash`（重复 Key 即更新 `target_hash`；若 Hash 变化，应清空旧的 `rel_path`/`orig_url`）。
 
 ### 4. 从种子 `file tree` 还原 URL 与 WebSeed 下载
 
