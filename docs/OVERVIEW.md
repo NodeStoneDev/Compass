@@ -94,7 +94,7 @@ BitTorrent v2 种子的 InfoHash 是 `info` 字典的 SHA-256 值（64 位小写
    * 对除第一级 `host` 外的路径段按 NCP-URL 逐段编码（保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余大写 `%HH`），与 `scheme` 和 `host` 拼接得到官方源 `orig_url`。
    * 对 `orig_url` 进行 Base64 编码得到 `url:<Base64>` 格式的 `NSFID`，写入本地 NSCI 缓存：`NSFID -> (target_hash, rel_path, orig_url)`。
 2. **WebSeed 下载（普通 BT 客户端与 NodeStone SDK）**：
-   * **普通 BT 客户端（Mojang 官方源 WebSeed，仅备用兼容）**：标准 BEP-19 客户端对多文件种子的拼接规则为 `<url-list><info.name>/<rel_path>`。当种子为单域名且以首层目录作为 `info["name"]`（或顶层 `url-list` 指向将 `/<info.name>/<host>/<path>` 307 重定向至 `https://<host>/<path>` 的无状态网关）时，普通 BT 客户端无需修改即可直接从 Mojang 官方源进行 WebSeed 下载。该 307 网关只是普通 BT 客户端的备用兼容路径（只支持官方源、无法表达 `ns-mirrors`、流量全走网关），NCP 客户端不得依赖；未部署时服务端不写 `url-list`。
+   * **普通 BT 客户端（Mojang 官方源 WebSeed，仅备用兼容）**：标准 BEP-19 客户端对多文件种子的拼接规则为 `<url-list><info.name>/<rel_path>`。当顶层 `url-list` 指向一个将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态网关时，普通 BT 客户端无需修改即可直接从 Mojang 官方源进行 WebSeed 下载（`info["name"]` 在 NCP 中固定为大版本包标识符，不能靠它承载首层目录）。该 307 网关只是普通 BT 客户端的备用兼容路径（只支持官方源、无法表达 `ns-mirrors`、流量全走网关），NCP 客户端不得依赖；未部署时服务端不写 `url-list`。
    * **NodeStone SDK（修改 BT 引擎 WebSeed 拼接层，同时支持 Mojang 与 BMCLAPI）**：在 `libtorrent` 等 BT 引擎的 WebSeed URL 构造处增加分支（详见《客户端推荐实现》第 4 节）：当检测到 `info["ns-schemes"]` 时，跳过 `info["name"]`，直接用 `ns-schemes` 拼接 `<scheme>://<host>/<encoded_path>` 作为官方源 WebSeed；同时读取 `info["ns-mirrors"]`，将第一级 `<host>` 替换为对应的镜像源前缀（如 BMCLAPI 的 `https://bmclapi2.bangbang93.com/maven` 或 `/assets`），作为额外 WebSeed 并发或回退下载。
    * **本地轻量 WebSeed 代理（备用）**：无法修改 BT 引擎时，可在本机回环地址启动一个小型 HTTP 服务并注入顶层 `url-list`，由代理解码路径后 307 到官方/镜像 URL（详见《客户端推荐实现》第 4.3 节）。它不是协议合规必需，会增加本地进程与端口成本。
 

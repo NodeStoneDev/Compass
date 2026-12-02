@@ -93,7 +93,7 @@
    * 注意：`info["ns-mirrors"]` 仅用于 WebSeed 下载加速，客户端在展开 `info["file tree"]` 生成本地 `NSFID` 索引时，只使用 `info["ns-schemes"]` 还原官方源 URL 计算 `NSFID`。
 3. **顶层 `url-list` 与普通 BT 客户端的 WebSeed 兼容**：
    * 根据标准 BEP-19 规范，未修改的普通 BT 客户端请求多文件种子 WebSeed 时，固定将顶层 `url-list`、种子名 `info["name"]` 和文件相对路径拼接为 `<url-list>/<info.name>/<host>/<subpath>`，并向 `url-list` 所在主机发起 HTTP 请求。
-   * 若种子仅包含单一域名且以该域名下的公共首层目录作为 `info["name"]`（例如 `url-list` 为 `https://piston-meta.mojang.com/`，`info["name"]` 为 `v1`），普通 BT 客户端可不经任何中介直接拼出 Mojang 官方源 URL。
+   * 单域名种子也不能靠「以该域名下的首层目录作为 `info["name"]`」还原源 URL：NCP 的文件树以主机名为第一级目录、`info["name"]` 固定为大版本包标识符（如 `minecraft-1.21-full`，见 §3.2 与《服务端推荐实现》第 2 节），普通 BT 客户端按 BEP-19 拼出的 `<url-list>/<info.name>/<host>/<subpath>` 与源站真实路径结构不同，这种拼法在 v0.11 的宿主目录树首级结构下不成立，故不提供此路径。
    * 对于跨多个域名的 `minecraft-1.21-full` 等大版本合包种子：
      * **NodeStone SDK（修改 WebSeed 拼接层后的 `libtorrent` 等 BT 引擎）**：直接读取 `info["ns-schemes"]` 与 `info["ns-mirrors"]`，跳过 `info["name"]` 层级，在本地直接拼出 Mojang 官方源 URL 与 BMCLAPI 镜像源 URL 发起 WebSeed 请求（忽略顶层 `url-list`）。
      * **未修改的普通 BT 客户端（仅备用兼容路径）**：若服务端在种子顶层 `url-list` 中填入支持将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的 WebSeed 端点（如 `https://webseed.nodestone.io/`），普通 BT 客户端无需禁用 WebSeed 即可通过 Mojang 官方源完成 WebSeed 下载（仅不支持读取 `info["ns-mirrors"]` 的 BMCLAPI 源）。这只是普通 BT 客户端的备用兼容方案：流量全走网关、只支持官方源、无法表达镜像源，存在单点与带宽成本，NCP 客户端不得依赖；若服务端未部署该重定向端点，则顶层不写 `url-list`。
