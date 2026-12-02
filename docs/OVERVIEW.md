@@ -54,7 +54,7 @@ NSCL (latest.json)
 
 * `provider.namespace`（string）：命名空间（例如 Minecraft 本体为 `minecraft`）。
 * `provider.urls`（list/string）：NSCL 文件的 HTTP(S) 源地址列表。
-* `provider.minisign_keys`（list/string）：minisign 公钥列表（例如 `RWSDsxUzF3dwx5sVM6sxlIE1S2HzTJtaOtEOSKQiX6ArWc7u3hcDcaTk`）。
+* `provider.minisign_keys`（list/string）：minisign 公钥列表（Ed25519，例如 `RWSDsxUzF3dwx5sVM6sxlIE1S2HzTJtaOtEOSKQiX6ArWc7u3hcDcaTk`）。
 
 ### 2. NodeStone File ID（NSFID）的格式
 
@@ -68,7 +68,7 @@ NSCL (latest.json)
 ### 3. 获取与校验索引
 
 1. **下载清单**：从 `<provider.urls[i]>/v011/<provider.namespace>/latest.json` 下载清单文件，并下载同路径下的签名文件 `latest.json.minisig`。
-2. **签名校验**：使用预配置的 `provider.minisign_keys` 校验 `latest.json` 文件签名，并核对签名中的 `trusted comment` 包含 `<provider.namespace>`；校验失败则切换下一个源。
+2. **签名校验（MUST）**：用预配置的 `provider.minisign_keys` 校验 `latest.json.minisig`，算法为 minisign 的 **ED** 模式（Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 默认拒绝）。必须同时校验 `global_sig`（覆盖 `trusted comment`）与签名里的 keynum，并核对 `trusted comment` 包含 `<provider.namespace>`；签名缺失或校验失败即切换下一个源，不得降级为无签名解析。细节见[协议规范 §2](PROTOCOL_SPECIFICATION.md)。
 3. **字段校验**：将 JSON 解析为 `latest`，检查以下三项：
    * `filetype` 为 `"nscl/v0.11"`。
    * `namespace` 与 `<provider.namespace>` 一致。

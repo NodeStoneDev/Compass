@@ -36,6 +36,14 @@
 
 因此索引文档是可外置、可换投递方式的：`latest.json` 只保留一个指针与一份 `delivery` 描述，映射本身放进 `direct_file` 容器（内嵌或带 Query/签名的直链皆可），后续新增投递方式或调整映射体积时不必改动 NSCL 的顶层结构。
 
+**清单签名（ED minisign，客户端 MUST 支持）**：
+
+1. 服务端必须为每个 `latest.json` 在同路径发布签名文件 `latest.json.minisig`。客户端必须**先校验签名、再解析清单**；签名缺失、无法校验或校验失败时，该源作废，直接切换下一个源，**不得**降级为无签名解析。
+2. 签名算法为 minisign 的 **ED** 模式：Ed25519 签名，签名对象是文件的 **BLAKE2b-512 预哈希值**（对应 minisign 的 `SIGALG_HASHED = "ED"`）。客户端 **MUST** 支持该模式；`Ed`（legacy，直接对整文件签名）为可选兼容，默认应拒绝（等价于 `minisign -V -H`）。
+3. 签名文件为 4 行文本：`untrusted comment: <任意文本>`、`base64(<SigStruct>)`、`trusted comment: <任意文本>`、`base64(<global_sig>)`。`SigStruct` 为 74 字节：2 字节算法标识（`ED`）、8 字节 keynum、64 字节 Ed25519 签名；`global_sig` 为 64 字节 Ed25519 签名，签名对象为 `SigStruct 的签名部分 ‖ trusted comment 字节`。
+4. 客户端必须校验 `SigStruct` 中的 keynum 与预配置公钥（`provider.minisign_keys`，格式为 2 行：`untrusted comment:` 行 + `base64(2 字节 "Ed" ‖ 8 字节 keynum ‖ 32 字节公钥)`）中的某个 keynum 一致，并用该公钥验证签名；**必须同时验证 `global_sig`**，否则 `trusted comment` 可被任意篡改。
+5. `trusted comment` 必须包含 `<provider.namespace>`，用于防止跨命名空间的清单重放。推荐格式见《服务端推荐实现》第 4 节。
+
 ## 3. 种子打包与底层协议规范
 
 ### 1. BitTorrent v2（BEP-52）、节点发现与 `hash request`

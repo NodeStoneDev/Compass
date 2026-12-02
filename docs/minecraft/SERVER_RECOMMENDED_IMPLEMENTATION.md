@@ -89,5 +89,5 @@
    * `revision` 在上一版已发布清单的基础上单调递增。
    * 填写构建节点标识 `generatedBy` 与 UTC 时间戳 `generateDate`（ISO 8601 格式）。
 4. **minisign 签名与发布**：
-   * 使用服务端私钥对生成的 `latest.json` 进行 minisign 签名，生成 `latest.json.minisig`（推荐在 `trusted comment` 中写入 `namespace:<namespace> revision:<revision> date:<generateDate>`）。
+   * 使用服务端私钥对生成的 `latest.json` 进行 minisign 签名，生成 `latest.json.minisig`。**必须使用 ED 模式**（`minisign -S -H`，即 Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 模式客户端默认拒绝）。`trusted comment` 写入 `namespace:<namespace> revision:<revision> date:<generateDate>`，该注释由独立的 `global_sig` 保护，客户端会一并校验。
    * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，再将 `latest.json` 与 `latest.json.minisig` 发布到 `/v011/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。
