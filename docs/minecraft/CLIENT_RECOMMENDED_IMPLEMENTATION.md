@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 客户端推荐实现 (v0.11.0)
+# NodeStone Compass Protocol (NCP) — 客户端推荐实现 (v0.11.1)
 
 本文档在《概览与最小实现》的基础上，说明客户端接入时的调用约定、批量下载调度、未命中处理、BT 引擎 WebSeed 适配（基于 `libtorrent` 等引擎的 URL 拼接修改）以及可变种子缓存清理实现。
 

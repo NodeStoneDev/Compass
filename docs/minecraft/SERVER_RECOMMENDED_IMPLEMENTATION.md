@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 服务端推荐实现 (v0.11.0)
+# NodeStone Compass Protocol (NCP) — 服务端推荐实现 (v0.11.1)
 
 本文档说明服务端打包（Packer）、大版本可变种子组织策略、WebSeed 字段（`info["ns-schemes"]` 与 `info["ns-mirrors"]`）写入规范以及 NSCL（`latest.json`）清单构建发布流程。
 

@@ -2,6 +2,12 @@
 
 NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 annotated tag。
 
+## v0.11.1 — 2026-12-02
+
+纯文档勘误，**无规范性变更**：协议行为、种子结构、NSFID 编码规则与 NSCL 字段全部沿用 v0.11.0，`filetype` 仍为 `"nscl/v0.11"`，路径版本仍为 `v011`，客户端与服务端无需任何改动。
+
+- **修正示例域名**：文档与示例中的 `nodestone.io` 统一改为 `nodestone.asxz.one`，涉及 `webseed.`、`compass.`、`tracker.`、`cdn.` 四个子域，共 6 处（协议规范 §3.3、§4 的 `latest.json` 示例、§4 附的 BT v2 Bencode 对照及其 Base64 前缀，服务端推荐实现第 3 节）。`nodestone.io` 并非本项目持有的域名，上游 DHT/Tracker 若照抄会指向他域；已有实现若已按旧示例配置，应改用自身部署的域名，而非照搬示例值。
+
 ## v0.11.0 — 2026-12-02
 
 在 v0.10.0 基础上做增量调整，重点是直出文件的容器化、URL 规范化的边界补全，以及可变种子成本的显式记录。

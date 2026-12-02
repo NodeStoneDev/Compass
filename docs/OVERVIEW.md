@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 概览与最小实现 (v0.11.0)
+# NodeStone Compass Protocol (NCP) — 概览与最小实现 (v0.11.1)
 
 ## 1. 快速概览（Quick overview）
 

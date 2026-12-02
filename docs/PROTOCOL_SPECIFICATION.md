@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 协议详细定义 (v0.11.0)
+# NodeStone Compass Protocol (NCP) — 协议详细定义 (v0.11.1)
 
 ## 1. 为什么把 `nsci` 与 `assets` 分开？
 
