@@ -107,7 +107,7 @@
 3. **路径逐段重编码**：每段保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余字节编码为大写 `%HH`（保留集与 `libtorrent` 的 `escape_path` 一致；`escape_path` 实际输出小写 `%hh`，此处统一大写，二者大小写语义等价）。
 4. **幂等性**：规范化结果再次规范化应保持不变；文件树存解码后的原始段，重建 URL 时使用同一编码器。
 5. **可移植性（与编码层面无关）**：规则 3 的保留集只决定「哪些字符原样保留、哪些转义」，与「路径能否安全落入种子文件树」是两回事。解码后含 `\`、`/`（段内）、`:`、`*`、`?`、`"`、`<`、`>`、`|`、控制字符，或为 Windows 保留设备名（`CON`、`PRN`、`AUX`、`NUL`、`COM1`-`COM9`、`LPT1`-`LPT9`）的路径，不适合放入种子文件树（若要以种子分发需另行处理），可改用其它方式投递。`%2F`、`%5C` 与 NUL 一律不合格。
-6. **Query / Fragment 不属于 NCP-URL 范围**：NCP-URL 只处理路径与文件名，Query String 与 Fragment 不在其内（例如 CurseForge / Modrinth 的下载 URL 常带 Query 或 CDN 签名参数）。这类资源无法构造 `url:` NSFID；其投递方式由打包方按需选择——既可打入 `assets.torrents` 种子，也可作为 `assets.direct_file` 直出，二者皆可。`sha256:` NSFID 仅列为未来预留，尚未启用。
+6. **Query / Fragment 不属于 NCP-URL 范围**：NCP-URL 只处理路径与文件名，Query String 与 Fragment 不在其内（例如 CurseForge / Modrinth 的下载 URL 常带 Query 或 CDN 签名参数）。这类资源无法构造 `url:` NSFID；其投递方式由打包方按需选择——既可打入 `assets.torrents` 种子，也可作为 `assets.direct_file` 直出，二者皆可。`sha256:` NSFID 目前只用于 `latest.json` 的 `nsci` 指针（指向 `latest.nsci` 文档本身，见 §5 第 1 条）；`raw_kv` 内部的 NSFID 仍只用 `url:<Base64>` 形式。
 
 ## 4. `latest.json` 完整示例
 
