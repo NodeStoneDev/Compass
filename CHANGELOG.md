@@ -14,6 +14,9 @@ NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 an
 - **修正 `escape_path` 保留集描述**：原文档误把 `; ? : @ = & , $` 列为 `escape_path` 的保留字符，实际那是 `escape_string` 的行为；`escape_path` 保留 `/ - _ . ~ ! * ( )` 与字母数字，其余（含 `%`、空格、上述符号）均转义。
 - **客户端新增本地轻量代理备用方案**（客户端推荐实现 §4.3）：无法修改 BT 引擎时，可在回环地址跑一个轻量 WebSeed 代理并注入 `url-list`，解码路径后 307 到官方/镜像源。它是次选兼容手段，不是协议合规必需。
 - **服务端 307 网关明确为备用兼容路径**：普通 BT 客户端走顶层 `url-list` 的 307 网关只是兼容方案（只支持官方源、无法表达 `ns-mirrors`、流量全走网关），NCP 客户端不依赖；未部署则不写 `url-list`。
+- **清单签名升级为 MUST 级要求**：客户端必须支持 minisign 的 **ED** 模式（Ed25519 签名 BLAKE2b-512 预哈希值），先验签再解析清单，签名缺失或校验失败即换源、不得降级；须校验 keynum、`global_sig` 与含 namespace 的 `trusted comment`（协议规范 §2）。
+- **补充 `piece length` 约束**：必须为 2 的幂且不小于 16 KiB（BEP-52 硬性约束），NCP 推荐统一取 64 KiB（协议规范 §3.1、服务端推荐实现 §2）；种子示例与 P-5 的 `piece layers` 体积公式同步修正为 总大小 ÷ `piece length` × 32 字节。
+- **`assets.direct_file` 标为必填**：`nsci` 指向的索引文档就存放在该容器内，缺席时清单无效；无其它直出文件时写空对象 `{}`。
 - **记录可变大版本种子的 churn 成本**：见 [docs/PENDING.md](docs/PENDING.md) 的 P-1，含周期性回源风暴与 BEP-52 per-file merkle root 未被利用等未解问题。
 - **路径版本号升到 `v011`**：清单路径为 `<源>/v011/<namespace>/latest.json`，`filetype` 固定为 `"nscl/v0.11"`。
 
