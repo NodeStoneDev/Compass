@@ -59,7 +59,7 @@
        "resources.download.minecraft.net": ["https://bmclapi2.bangbang93.com/assets"]
      }
      ```
-   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodestone.io/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达 `ns-mirrors`），NCP 客户端不依赖它；若未部署该端点，则顶层不写入 `url-list`。
+   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodestone.asxz.one/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达 `ns-mirrors`），NCP 客户端不依赖它；若未部署该端点，则顶层不写入 `url-list`。
 4. **Tracker、`.torrent` 直链与做种节点（Seeder）部署**：
    * 种子顶层写入 `announce` 及 `announce-list`（填入官方或镜像源的 Tracker 地址）。
    * 服务端将完整 `.torrent` 文件发布至 CDN 并在 `delivery.url` 中提供直链，同时在发布前确保 Seeder 节点已挂载该完整种子（含 `piece layers`）并处于做种状态。

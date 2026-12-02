@@ -104,7 +104,7 @@
    * 单域名种子也不能靠「以该域名下的首层目录作为 `info["name"]`」还原源 URL：NCP 的文件树以主机名为第一级目录、`info["name"]` 固定为大版本包标识符（如 `minecraft-1.21-full`，见 §3.2 与《服务端推荐实现》第 2 节），普通 BT 客户端按 BEP-19 拼出的 `<url-list>/<info.name>/<host>/<subpath>` 与源站真实路径结构不同，这种拼法在 v0.11 的宿主目录树首级结构下不成立，故不提供此路径。
    * 对于跨多个域名的 `minecraft-1.21-full` 等大版本合包种子：
      * **NodeStone SDK（修改 WebSeed 拼接层后的 `libtorrent` 等 BT 引擎）**：直接读取 `info["ns-schemes"]` 与 `info["ns-mirrors"]`，跳过 `info["name"]` 层级，在本地直接拼出 Mojang 官方源 URL 与 BMCLAPI 镜像源 URL 发起 WebSeed 请求（忽略顶层 `url-list`）。
-     * **未修改的普通 BT 客户端（仅备用兼容路径）**：若服务端在种子顶层 `url-list` 中填入支持将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的 WebSeed 端点（如 `https://webseed.nodestone.io/`），普通 BT 客户端无需禁用 WebSeed 即可通过 Mojang 官方源完成 WebSeed 下载（仅不支持读取 `info["ns-mirrors"]` 的 BMCLAPI 源）。这只是普通 BT 客户端的备用兼容方案：流量全走网关、只支持官方源、无法表达镜像源，存在单点与带宽成本，NCP 客户端不得依赖；若服务端未部署该重定向端点，则顶层不写 `url-list`。
+     * **未修改的普通 BT 客户端（仅备用兼容路径）**：若服务端在种子顶层 `url-list` 中填入支持将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的 WebSeed 端点（如 `https://webseed.nodestone.asxz.one/`），普通 BT 客户端无需禁用 WebSeed 即可通过 Mojang 官方源完成 WebSeed 下载（仅不支持读取 `info["ns-mirrors"]` 的 BMCLAPI 源）。这只是普通 BT 客户端的备用兼容方案：流量全走网关、只支持官方源、无法表达镜像源，存在单点与带宽成本，NCP 客户端不得依赖；若服务端未部署该重定向端点，则顶层不写 `url-list`。
 
 ### 4. URL 规范化（NCP-URL）
 
@@ -138,9 +138,9 @@
       "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b": {
         "delivery": {
           "url": [
-            "https://compass.nodestone.io/v011/minecraft/torrents/3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b.torrent"
+            "https://compass.nodestone.asxz.one/v011/minecraft/torrents/3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b.torrent"
           ],
-          "magnetic": "magnet:?xt=urn:btmh:12203a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b&dn=minecraft-1.21-full&tr=https%3A%2F%2Ftracker.nodestone.io%2Fannounce"
+          "magnetic": "magnet:?xt=urn:btmh:12203a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b&dn=minecraft-1.21-full&tr=https%3A%2F%2Ftracker.nodestone.asxz.one%2Fannounce"
         }
       }
     },
@@ -162,7 +162,7 @@
       "9f2c4a7d1e6b8c0f3a5d7e9b2c4f6a8d0e1f3b5c7d9e1f3a5b7c9d1e3f5a7b9c": {
         "delivery": {
           "url": [
-            "https://cdn.nodestone.io/mods/example-mod-1.0.jar?expires=1764338400&sig=abc123def456"
+            "https://cdn.nodestone.asxz.one/mods/example-mod-1.0.jar?expires=1764338400&sig=abc123def456"
           ]
         }
       }
@@ -186,7 +186,7 @@
 
 > **附：包含 `info["ns-mirrors"]` 与 `info["ns-schemes"]` 的 BT v2 `.torrent` Bencode 结构对照**
 > 标准 BT v2 `.torrent` 的顶层包含 `announce`、`announce-list`（本协议要求两者均存在，见《服务端推荐实现》第 2 节）与 `piece layers` 字典；`info` 字典包含以主机名为第一级目录的 `file tree`、`meta version`（`i2e`）、`name`、`ns-mirrors`、`ns-schemes`、`piece length`。所有字典的 Key 按字节序排列（`announce` 是 `announce-list` 的前缀，故在前）：
-> `d8:announce37:https://tracker.nodestone.io/announce13:announce-listll37:https://tracker.nodestone.io/announceee10:created by19:NodeStone Packer v213:creation datei1795264834e4:infod9:file treed22:piston-meta.mojang.comd2:v1d8:packagesd40:17c54eb33b5d4a8f9c04eb1234567890abcdef01d11:1.21.4.jsond0:d6:lengthi12000e11:pieces root32:<32-byte-merkle-root>eeeeeee12:meta versioni2e4:name19:minecraft-1.21-full10:ns-mirrorsd22:piston-meta.mojang.coml31:https://bmclapi2.bangbang93.comee10:ns-schemesl8:https://e12:piece lengthi65536ee12:piece layersdee`
+> `d8:announce37:https://tracker.nodestone.asxz.one/announce13:announce-listll37:https://tracker.nodestone.asxz.one/announceee10:created by19:NodeStone Packer v213:creation datei1795264834e4:infod9:file treed22:piston-meta.mojang.comd2:v1d8:packagesd40:17c54eb33b5d4a8f9c04eb1234567890abcdef01d11:1.21.4.jsond0:d6:lengthi12000e11:pieces root32:<32-byte-merkle-root>eeeeeee12:meta versioni2e4:name19:minecraft-1.21-full10:ns-mirrorsd22:piston-meta.mojang.coml31:https://bmclapi2.bangbang93.comee10:ns-schemesl8:https://e12:piece lengthi65536ee12:piece layersdee`
 > 示例中唯一的文件 `1.21.4.json` 为 12000 字节，小于 `piece length`，因此 `piece layers` 是空字典；**大于 `piece length` 的文件必须在 `piece layers` 中以它的 `pieces root` 为 Key 写入 piece 层哈希串**（层深按 `piece length / 16384` 选取，哈希以二进制形式拼接）。缺少该条目、或哈希与 `pieces root` 不匹配的种子按 BEP-52 属于无效种子。`info["ns-mirrors"]` 的 Key 必须与 `file tree` 的第一级主机名一一对应，未出现在 `file tree` 中的主机名不得写入。
 > 其前半段（至 `pieces root32:` 前 329 字节）对应的 Base64 前缀为：
 > `ZDg6YW5ub3VuY2UzNzpodHRwczovL3RyYWNrZXIubm9kZXN0b25lLmlvL2Fubm91bmNlMTM6YW5ub3VuY2UtbGlzdGxsMzc6aHR0cHM6Ly90cmFja2VyLm5vZGVzdG9uZS5pby9hbm5vdW5jZWVlMTA6Y3JlYXRlZCBieTE5Ok5vZGVTdG9uZSBQYWNrZXIgdjIxMzpjcmVhdGlvbiBkYXRlaTE3OTUyNjQ4MzRlNDppbmZvZDk6ZmlsZSB0cmVlZDIyOnBpc3Rvbi1tZXRhLm1vamFuZy5jb21kMjp2MWQ4OnBhY2thZ2VzZDQwOjE3YzU0ZWIzM2I1ZDRhOGY5YzA0ZWIxMjM0NTY3ODkwYWJjZGVmMDFkMTE6MS4yMS40Lmpzb25kMDpkNjpsZW5ndGhpMTIwMDBlMTE6cGllY2VzIHJvb3QzMjo=...`
