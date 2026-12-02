@@ -22,7 +22,7 @@ NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 an
 重新梳理种子目录结构与 WebSeed 拼接方式：新增镜像源映射字段，删掉本地代理方案，把打包颗粒度改回大版本全量包。
 
 - 新增 `info["ns-mirrors"]` 镜像源映射（`dict<string, list<string>>`），与 `ns-schemes` 同放 `info` 内，受 InfoHash v2 保护，也能经 BEP-9 `ut_metadata` 传输。
-- 移除 C-1 本地 307 代理，客户端统一走 C-2 引擎 URL 拼接层修改。
+- 移除 C-1 本地 307 代理，客户端统一走 C-2 引擎 URL 拼接层修改（v0.11 以次选备用形式部分恢复，见上）。
 - 恢复大版本全量种子（`minecraft-1.20-full`、`minecraft-1.21-full`）与可变更新机制。
 - 拉取 `latest.json` 即淘汰过期种子：删除 `nsci_cache` 与 `torrents_state` 中不在 `latest.assets.torrents` 里的记录，磁盘旧 `.torrent` 异步清理。
 - 下载任意版本前必须先进版本 Manifest（`<version>.json` / `<asset_index>.json`）。

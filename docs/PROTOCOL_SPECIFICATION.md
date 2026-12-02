@@ -4,7 +4,7 @@
 
 在 `latest.json`（NSCL）中，顶层 `nsci` 只是指向入口索引文档的指针（`sha256:<Hex>`），真正的 `NSFID -> Hash` 入口映射位于该索引文档的 `raw_kv` 中，索引文档本身则作为一条 `assets.direct_file` 条目投递；`assets` 下的两个容器分别保存 `InfoHash -> delivery`（`assets.torrents`）与 `整文件 SHA-256 -> delivery`（`assets.direct_file`）。这样拆分为索引层与投递层，主要有四个原因：
 
-1. **避免冗余**：`delivery` 包含下载地址或内嵌载荷，体积较大；而在大版本合包策略下（例如 `1.21.1`、`1.21.2`、`1.21.3` 等小版本的 `<version>.json` 与 `<asset_index>.json` 均指向同一个 `minecraft-1.21-full` 种子），`nsci` 中有大量 `NSFID` 指向同一个种子 Hash。分开存放可以显著减小 `latest.json` 的体积。
+1. **避免冗余**：`delivery` 包含下载地址或内嵌载荷，体积较大；而在大版本合包策略下（例如 `1.21.1`、`1.21.2`、`1.21.3` 等小版本的 `<version>.json` 与 `<asset_index>.json` 均指向同一个 `minecraft-1.21-full` 种子），`NSFID -> Hash` 映射里有大量条目指向同一个种子 Hash。若把映射内联在 `latest.json` 中，这份映射会随每次 `revision` 变化而被整份重新传输；外置为一张 `sha256:` 寻址的索引文档后，`latest.json` 只剩一个指针与一份 `delivery`，映射内容不变时其 SHA-256 不变、可被 CDN 与客户端按内容缓存复用，`latest.json` 本身的体积也不再随入口数量增长。
 2. **哈希唯一与校验**：以目标 Hash（BT v2 InfoHash，或 `direct_file` 的整文件 SHA-256）作为关联 Key，具备唯一性和自校验能力。
 3. **简化本地缓存与淘汰清理**：本地种子按 `.nodestone/torrents/<InfoHash>.torrent` 存放。每次拉取新 `latest.json` 时，客户端只需对比本地缓存中的 `target_hash` 是否仍在 `assets.torrents ∪ assets.direct_file` 的 Key 集合中，即可删除已淘汰的可变种子与直出文件缓存记录。
 4. **支持多镜像源差异化投递**：NodeStone Compass 允许多个镜像源提供服务。同一个种子在不同镜像源里的 InfoHash 完全一致，但各自的 `delivery`（如种子下载 URL 或是否内嵌）可根据源自身情况配置。

@@ -9,7 +9,7 @@
 
 **核心术语：**
 
-* **NSCL**（NodeStone Compass List）：元数据清单文件（`latest.json`），体积约 500 KB，包含入口索引映射与种子/直出文件获取方式。
+* **NSCL**（NodeStone Compass List）：元数据清单文件（`latest.json`），体积约 500 KB，包含入口索引指针（`nsci`）与种子/直出文件获取方式；映射本体在 `direct_file` 里。
 * **NSCI**（NodeStone Compass Index）：`NSFID -> Target Hash` 的映射表。
 * **NSFID**（NodeStone File ID）：文件唯一标识，入口映射内部采用 `url:<Base64>` 格式；`sha256:<Hex>` 用于 `latest.nsci` 指针。
 
@@ -25,7 +25,7 @@
 * **前置拉取版本 Manifest 约定**：入口索引文档的 `raw_kv`（经 `latest.nsci` 由 `assets.direct_file` 取回）仅收录 `version_manifest_v2.json`、各版本 `<version>.json` 及 `<asset_index>.json` 的 `NSFID -> Hash`。启动器在下载任意游戏版本的具体文件前，**必须先通过 SDK 请求一次该版本的 `<version>.json`（及 `<asset_index>.json`）**，由 SDK 自动拉取对应的大版本种子并将 `info["file tree"]` 中的子文件映射展开到本地缓存。
 
 ```
-预配置 (provider.urls / namespace / minisign_keys / version_manifest 的 NSFID)
+预配置 (provider.urls / namespace / minisign_keys)
  │
  ▼ 1. 拉取并校验 latest.json + minisign + revision
 NSCL (latest.json)
