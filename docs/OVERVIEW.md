@@ -58,9 +58,10 @@ NSCL (latest.json)
 
 ### 2. NodeStone File ID（NSFID）的格式
 
-`url:` NSFID 的输入必须先经过 **NCP-URL 规范化**（见[协议规范 §3.4](PROTOCOL_SPECIFICATION.md)，严格于 RFC 3986 §6.2.2），再按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行）：
+`url:` NSFID 的输入必须先经过 **NCP-URL 规范化**（见[协议规范 §3.4](PROTOCOL_SPECIFICATION.md#4-url-规范化ncp-url)，严格于 RFC 3986 §6.2.2），再按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行）：
 
 * **格式 1**：`url:<Base64(NCP-URL 规范化后的 URL)>`
+  * **来源约束**：规范化后的 URL 必须由种子 `info["file tree"]` 的路径段重建（§3.4 规则 7），打包方不得直接对上游原始 URL 规范化后写入，避免上游预编码字符导致两端键不一致。
   * 例如 `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` 编码后为：
     `url:aHR0cHM6Ly9waXN0b24tbWV0YS5tb2phbmcuY29tL21jL2dhbWUvdmVyc2lvbl9tYW5pZmVzdF92Mi5qc29u`
 * **格式 2**：`sha256:<64 位小写十六进制整文件 SHA-256>`。用于 `latest` 顶层的 `nsci` 指针，指向入口索引文档本身（该文档以同一 SHA-256 为 Key 存放在 `assets.direct_file`）。入口映射内部的 NSFID 仍为格式 1。
@@ -84,6 +85,7 @@ BitTorrent v2 种子的 InfoHash 是 `info` 字典的 SHA-256 值（64 位小写
 在 NCP 种子中：
 * **`info["file tree"]` 目录结构**：第一级目录固定为官方源主机名（DNS 名或 IPv4 点分十进制，小写、不含端口；非默认端口或 IPv6 无法作为第一级主机名放入文件树），后续各级目录与文件名为**百分号解码（Unescaped）后的原始 UTF-8 字符串**。
   > 注：不能将整个 URL 或文件名预先做百分号编码后作为扁平文件名存入种子，因为 BT 客户端发起 BEP-19 WebSeed 请求时会自动对文件路径执行一次 URL 路径转义（如 `libtorrent` 的 `escape_path`），预先编码会导致 `%` 被二次转义为 `%25`。
+  > 注意区分两种编码：**WebSeed 传输层**的转义由引擎决定、输出小写、服务端会解码还原，无需与协议一致；**`url:` NSFID** 的输入必须按《协议规范》§3.4 的 NCP-URL 编码器（保留 `-._~!*()`、**大写** `%HH`）生成，跨实现逐字节统一。
 * **`info["ns-schemes"]`**：官方源协议头列表（缺省为 `["https://"]`）。
 * **`info["ns-mirrors"]`**（可选）：第三方镜像源（如 BMCLAPI）的主机名替换映射表，格式为 `{ "<host>": ["<mirror_base_url>", ...] }`（Key 与文件树第一级一致，不带端口）。
 
