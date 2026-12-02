@@ -21,7 +21,7 @@
 | `generatedBy` | `string` | 是 | 生成该清单的节点标识，格式为 `<worker>`（如 `"compass-worker-hk-01"`）。 |
 | `generateDate` | `string` | 是 | 生成时间，采用 ISO 8601 UTC 格式（如 `"2026-11-28T14:00:00Z"`）。 |
 | `nsci` | `string` | 是 | 指向入口索引文档的 NSFID，格式为 `sha256:<64 位小写十六进制整文件 SHA-256>`。该文档是 `assets.direct_file` 中以同一 SHA-256 为 Key 的条目，其内容为 `{ "raw_kv": { "NSFID": "Hash", ... } }`。入口映射不再内联在 `latest.json` 里，按需外置。 |
-| `nsci` 文档的 `raw_kv` | `object` | 是 | `NSFID -> Hash` 入口映射字典。Key 为 `url:<Base64>`（编码前遵循 **NCP-URL 规范化**，见 §3.4，再按 **RFC 4648** Base64 编码）；Value 为该文件的实际内容标识，即 64 位小写十六进制 BT v2 InfoHash（对应 `assets.torrents`）或整文件 SHA-256（对应 `assets.direct_file`）。 |
+| `nsci` 文档的 `raw_kv` | `object` | 是 | `NSFID -> Hash` 入口映射字典。Key 为 `url:<Base64>`（编码前遵循 **NCP-URL 规范化**，见 §3.4（NCP-URL），再按 **RFC 4648** Base64 编码）；Value 为该文件的实际内容标识，即 64 位小写十六进制 BT v2 InfoHash（对应 `assets.torrents`）或整文件 SHA-256（对应 `assets.direct_file`）。 |
 | `assets.torrents` | `object` | 是 | `InfoHash -> { delivery }` 字典，描述当前有效 BT v2 种子的获取方式。客户端每次拉取 `latest.json` 时，应将本地缓存中不在 `assets.torrents ∪ assets.direct_file` 里的旧 `target_hash` 记录删除。 |
 | `assets.direct_file` | `object` | 是 | `整文件 SHA-256 -> { delivery }` 字典，描述直出单文件（内嵌或 HTTP 直链）的获取方式。**该字段必须存在**（`nsci` 指向的入口索引文档就存放在这里），没有其它直出文件时写空对象 `{}`。Key 为该文件本体的 64 位小写十六进制整体 SHA-256。不支持 `delivery.magnetic`。同一 Hash 不得同时出现在 `assets.torrents` 与 `assets.direct_file` 中（同时出现视为清单无效）。 |
 | `delivery.integrated` | `object` | 否 | 内嵌载荷：`{ "payload": "<Base64>" }`。不带 `type` 字段，**由所在容器决定载荷类型**：位于 `assets.torrents` 时 `payload` 为 `.torrent` 文件内容；位于 `assets.direct_file` 时 `payload` 为文件本体。`assets.direct_file` 的 `integrated` 仅用于无下游子文件依赖的独立单文件（如 `version_manifest_v2.json`），不用于需要通过 `file tree` 展开子文件映射的入口资源（如 `<version>.json` 或 `<asset_index>.json`）。 |
@@ -112,10 +112,13 @@
 
 1. **基本约束**：仅接受绝对 `http` / `https` URL；拒绝 userinfo、Query String 与 Fragment；仅接受默认端口（出现非默认端口 `:port` 或 IPv6 字面量即视为不可规范化，无法构造 `url:` NSFID）。主机名转小写、按 IDNA 转 A-label、去除末尾点、删除默认端口（`:80`/`:443`）；空路径归一为 `/`；按字面移除 `.` / `..` 段。
 2. **路径逐段解码**：路径按 `/` 分段，每段 `%HH` 解码为 UTF-8。拒绝非法 `%HH`、解码后含 NUL 或控制字符、以及解码结果为 `.` / `..` 的段。
-3. **路径逐段重编码**：每段保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余字节编码为大写 `%HH`（保留集与 `libtorrent` 的 `escape_path` 一致；`escape_path` 实际输出小写 `%hh`，此处统一大写，二者大小写语义等价）。
+3. **路径逐段重编码**：每段保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余字节编码为大写 `%HH`。保留集与 `libtorrent` 的 `escape_path` 去掉 `/` 后相同，但**必须统一输出大写** `%HH`，不得直接复用输出小写 `%hh` 的 `escape_path` 来构造 NSFID：本规则的产物是 `url:` NSFID 的输入，经 Base64 后 `%2B` 与 `%2b` 是不同的键，「大小写语义等价」只对 HTTP 传输层成立，对 NSFID 不成立。
 4. **幂等性**：规范化结果再次规范化应保持不变；文件树存解码后的原始段，重建 URL 时使用同一编码器。
 5. **可移植性（与编码层面无关）**：规则 3 的保留集只决定「哪些字符原样保留、哪些转义」，与「路径能否安全落入种子文件树」是两回事。解码后含 `\`、`/`（段内）、`:`、`*`、`?`、`"`、`<`、`>`、`|`、控制字符，或为 Windows 保留设备名（`CON`、`PRN`、`AUX`、`NUL`、`COM1`-`COM9`、`LPT1`-`LPT9`）的路径，不适合放入种子文件树（若要以种子分发需另行处理），可改用其它方式投递。`%2F`、`%5C` 与 NUL 一律不合格。
 6. **Query / Fragment 不属于 NCP-URL 范围**：NCP-URL 只处理路径与文件名，Query String 与 Fragment 不在其内（例如 CurseForge / Modrinth 的下载 URL 常带 Query 或 CDN 签名参数）。这类资源无法构造 `url:` NSFID；其投递方式由打包方按需选择——既可打入 `assets.torrents` 种子，也可作为 `assets.direct_file` 直出，二者皆可。`sha256:` NSFID 目前只用于 `latest.json` 的 `nsci` 指针（指向 `latest.nsci` 文档本身，见 §5 第 1 条）；`raw_kv` 内部的 NSFID 仍只用 `url:<Base64>` 形式。
+7. **`info["file tree"]` 是 `url:` NSFID 的唯一事实来源**：`url:` NSFID 的输入必须由种子 `info["file tree"]` 中的路径段经上述规则重建得出（第一级主机名不编码，其余各级逐段套用规则 3，段间以字面 `/` 连接，再前置 `scheme://host/`）。打包方**不得**直接对上游原始 URL 做规范化后写入 `raw_kv`——上游 URL 可能预编码了非 unreserved 字符（如 `%2C`、`%2B`），逐段解码后再重编码的结果与其字面形式不同，两条路径会产生不同的键。客户端的重建流程与服务端完全相同，因此「两端一致」由构造保证，而非需要单独校验的断言。
+8. **传输层编码与标识层编码相互独立**：BT 引擎发起 BEP-19 WebSeed 请求时对文件路径做的转义属于 HTTP 传输层，由引擎自行决定（`libtorrent` 的 `escape_path` 输出小写 `%hh`），服务端会将其解码还原，**不要求**与规则 3 逐字节一致，实现方不应为「对齐」而修改引擎行为。只有规则 3 的产物（`url:` NSFID 的输入）需要跨实现逐字节统一。
+9. **与既有内容的兼容性**：v0.11 之前部分文档示例与实现使用 `-._~` 作为保留集（缺少 `! * ( )`）。对于路径仅含 `A-Za-z0-9 - _ . ~` 的 URL（Mojang 官方资源目前全部如此），两套规则的产物完全相同，既有种子与 `raw_kv` 无需重新生成。若某 URL 在新旧规则下产物不同，打包方必须按新规则重建该条 `raw_kv` 并递增 `revision`；路径含 `! * ( )` 的资源只能按 v0.11 及之后的规则打包。
 
 ## 4. `latest.json` 完整示例
 
