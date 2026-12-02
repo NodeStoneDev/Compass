@@ -177,9 +177,10 @@
 
 > **附：包含 `info["ns-mirrors"]` 与 `info["ns-schemes"]` 的 BT v2 `.torrent` Bencode 结构对照**
 > 标准 BT v2 `.torrent` 的 `info` 字典内包含以主机名为第一级目录的 `file tree`、`meta version`（`i2e`）、`name`、`ns-mirrors`、`ns-schemes`、`piece length`，顶层包含 `piece layers` 字典（所有字典 Key 按字节序排列）：
-> `d10:created by19:NodeStone Packer v213:creation datei1795264834e4:infod9:file treed22:piston-meta.mojang.comd2:v1d8:packagesd40:17c54eb33b5d4a8f9c04eb1234567890abcdef01d11:1.21.4.jsond0:d6:lengthi28540e11:pieces root32:<32-byte-merkle-root>eeeeeee12:meta versioni2e4:name19:minecraft-1.21-full10:ns-mirrorsd23:libraries.minecraft.netl37:https://bmclapi2.bangbang93.com/mavene22:piston-data.mojang.coml31:https://bmclapi2.bangbang93.come22:piston-meta.mojang.coml31:https://bmclapi2.bangbang93.come32:resources.download.minecraft.netl38:https://bmclapi2.bangbang93.com/assetsee10:ns-schemesl8:https://e12:piece lengthi16384ee12:piece layersdee`
+> `d10:created by19:NodeStone Packer v213:creation datei1795264834e4:infod9:file treed22:piston-meta.mojang.comd2:v1d8:packagesd40:17c54eb33b5d4a8f9c04eb1234567890abcdef01d11:1.21.4.jsond0:d6:lengthi12000e11:pieces root32:<32-byte-merkle-root>eeeeeee12:meta versioni2e4:name19:minecraft-1.21-full10:ns-mirrorsd23:libraries.minecraft.netl37:https://bmclapi2.bangbang93.com/mavene22:piston-data.mojang.coml31:https://bmclapi2.bangbang93.come22:piston-meta.mojang.coml31:https://bmclapi2.bangbang93.come32:resources.download.minecraft.netl38:https://bmclapi2.bangbang93.com/assetsee10:ns-schemesl8:https://e12:piece lengthi16384ee12:piece layersdee`
+> 示例中唯一的文件 `1.21.4.json` 为 12000 字节，小于 `piece length`，因此 `piece layers` 是空字典；**大于 `piece length` 的文件必须在 `piece layers` 中以它的 `pieces root` 为 Key 写入 piece 层哈希串**（层深按 `piece length / 16384` 选取，哈希以二进制形式拼接）。缺少该条目、或哈希与 `pieces root` 不匹配的种子按 BEP-52 属于无效种子。
 > 其前半段（至 `pieces root32:` 前 219 字节）对应的 Base64 前缀为：
-> `ZDEwOmNyZWF0ZWQgYnkxOTpOb2RlU3RvbmUgUGFja2VyIHYyMTM6Y3JlYXRpb24gZGF0ZWkxNzk1MjY0ODM0ZTQ6aW5mb2Q5OmZpbGUgdHJlZWQyMjpwaXN0b24tbWV0YS5tb2phbmcuY29tZDI6djFkODpwYWNrYWdlc2Q0MDoxN2M1NGViMzNiNWQ0YThmOWMwNGViMTIzNDU2Nzg5MGFiY2RlZjAxZDExOjEuMjEuNC5qc29uZDA6ZDY6bGVuZ3RoaTI4NTQwZTExOnBpZWNlcyByb290MzI6...`
+> `ZDEwOmNyZWF0ZWQgYnkxOTpOb2RlU3RvbmUgUGFja2VyIHYyMTM6Y3JlYXRpb24gZGF0ZWkxNzk1MjY0ODM0ZTQ6aW5mb2Q5OmZpbGUgdHJlZWQyMjpwaXN0b24tbWV0YS5tb2phbmcuY29tZDI6djFkODpwYWNrYWdlc2Q0MDoxN2M1NGViMzNiNWQ0YThmOWMwNGViMTIzNDU2Nzg5MGFiY2RlZjAxZDExOjEuMjEuNC5qc29uZDA6ZDY6bGVuZ3RoaTEyMDAwZTExOnBpZWNlcyByb290MzI6...`
 
 ## 5. 未来预留与演进计划
 
