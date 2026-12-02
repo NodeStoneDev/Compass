@@ -39,7 +39,7 @@
    * 种子唯一标识（`infohash`，即 BT v2 InfoHash）为 Bencode 编码后 `info` 字典的 SHA-256 值（64 位小写十六进制字符串）。
    * Bencode 字典的所有 Key 按原始字节序（Lexicographical Order）排序。
 2. **`info["file tree"]` 目录结构**：
-   * 文件在 `info["file tree"]` 中的**第一级目录固定为官方源经 NCP-URL 规范化（见《协议规范》§3.4）后的主机名（DNS 名或 IPv4，小写、不含端口）**。非默认端口或 IPv6 字面量无法作为第一级主机名，不能放入种子文件树。
+   * 文件在 `info["file tree"]` 中的**第一级目录固定为官方源经 NCP-URL 规范化（见《协议规范》§4）后的主机名（DNS 名或 IPv4，小写、不含端口）**。非默认端口或 IPv6 字面量无法作为第一级主机名，不能放入种子文件树。
    * **后续各级目录与文件名存储百分号解码（Unescaped）后的原始 UTF-8 字符串**（不能将完整 URL 或百分号编码后的文件名直接作为扁平文件名写入，否则 BT 客户端发起 WebSeed 请求时会对 `%` 执行二次转义）。
    * 示例 1：`https://piston-meta.mojang.com/v1/packages/17c54eb33b5d4a8f9c04eb1234567890abcdef01/1.21.4.json`
      在 `file tree` 中的层级为：`piston-meta.mojang.com` -> `v1` -> `packages` -> `17c54eb33b5d4a8f9c04eb1234567890abcdef01` -> `1.21.4.json`。
@@ -67,8 +67,33 @@
 
 服务端在生成入口索引文档 `raw_kv` 中的 `NSFID` 时，须与客户端及 `info["file tree"]` 还原逻辑保持一致：
 
-1. 对官方原始 URL 按 **NCP-URL**（见《协议规范》§3.4）规范化，确保种子 `info["file tree"]` 中的路径段与 `info["ns-schemes"]`、第一级主机名拼接出的 `orig_url` 与该规范化 URL 一致；无法表示为 `url:` NSFID（带 Query/Fragment 等）的资源，其投递方式由打包方选择（种子或直出文件）。
-2. 将规范化后的 URL 按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行），加上 `url:` 前缀得到 `NSFID`。
+1. **先写 `info["file tree"]`，再从文件树重建 URL**（《协议规范》§4 规则 7）。上游原始 URL 仅用于决定文件树的路径段（逐段百分号解码后的原始 UTF-8）与 `ns-schemes`，不得直接对它做规范化后作为 NSFID 输入；否则上游预编码的非 unreserved 字符（如 `%2C`、`%2B`）会使服务端与客户端算出不同的键。
+2. 遍历已写入的 `info["file tree"]`，对每个文件取路径段 `[host, seg_1, seg_2, ...]`：第一级 `host` 不编码，其余各级按 NCP-URL 规则 3 逐段编码（保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余**大写** `%HH`），段间以字面 `/` 连接，再与 `ns-schemes` 中的协议头拼接为 `orig_url`。编码器必须与客户端逐字节一致，**不要**调用 `libtorrent` 的 `escape_path`（它输出小写 `%hh`，Base64 后会成为不同的键）。
+3. 将 `orig_url` 按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行），加上 `url:` 前缀得到 `NSFID`。
+4. 无法表示为 `url:` NSFID（带 Query/Fragment、非默认端口、IPv6、`%2F` 等）的资源，其投递方式由打包方选择（种子或 `assets.direct_file` 直出）。
+
+参考实现（与《总览》§4 的客户端展开函数为同一段逻辑，服务端与客户端应共用同一份编码器实现）：
+
+```python
+import base64
+from urllib.parse import quote
+
+def nsfid_from_file_tree(info: dict, segments: list[str]) -> tuple[str, str]:
+    """segments = [host, seg_1, seg_2, ...]，取自 info["file tree"] 的原始路径段。"""
+    host = segments[0].strip().lower()
+    encoded_path = "/".join(quote(seg, safe="-._~!*()") for seg in segments[1:])
+    schemes = info.get("ns-schemes") or ["https://"]
+    if isinstance(schemes, str):
+        schemes = [schemes]
+    raw_scheme = schemes[0]
+    clean = raw_scheme.strip().lower().rstrip(":/")
+    scheme = f"{clean}://" if clean in ("http", "https") else "https://"
+    orig_url = f"{scheme}{host}/{encoded_path}"
+    b64 = base64.b64encode(orig_url.encode("utf-8")).decode("ascii")
+    return f"url:{b64}", orig_url
+```
+
+**回归自测**：打包完成后，用客户端同款的「遍历 `file tree` → 重建 `orig_url` → Base64」流程重新生成全部 NSFID，与写入 `raw_kv` 的键逐一比对，必须完全相等；路径含 `! * ( )`、`+`、空格、非 ASCII 字符的用例应纳入测试集。
 
 ## 4. NSCL（`latest.json`）构建与发布流程
 

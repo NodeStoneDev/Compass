@@ -4,7 +4,9 @@
 
 ## 1. 调用约定与缓存生命周期
 
-1. **传入官方源原始 URL**：启动器向 NCP SDK 请求文件时，应传入未经过第三方镜像源（如 BMCLAPI）替换的 Mojang 官方源原始 URL，SDK 内部按 **NCP-URL**（见《协议规范》§3.4）规范化后计算 `url:<Base64>` 格式的 `NSFID`；无法构造 `url:` NSFID（带 Query/Fragment、`%2F` 等）时，回退 HTTPS 直连或由上层改用其它入口。
+1. **传入官方源原始 URL**：启动器向 NCP SDK 请求文件时，应传入未经过第三方镜像源（如 BMCLAPI）替换的 Mojang 官方源原始 URL，SDK 内部按 **NCP-URL**（见《协议规范》§4）规范化后计算 `url:<Base64>` 格式的 `NSFID`；无法构造 `url:` NSFID（带 Query/Fragment、`%2F` 等）时，回退 HTTPS 直连或由上层改用其它入口。
+   * **逐段编码器必须与服务端一致**：保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余字节编码为**大写** `%HH`。仅保留 `-._~` 的实现（早期文档示例与部分 SDK 版本）会在路径含 `! * ( )` 时与服务端算出不同的 NSFID，表现为文件查库 miss（`NotFound`）。
+   * **不得用 `libtorrent` 的 `escape_path` 代替**：它输出小写 `%hh`，而 `%2b` 与 `%2B` 经 Base64 后是不同的键。`escape_path` 只负责 WebSeed 的 HTTP 传输层编码，与 NSFID 无关（见《协议规范》§4 规则 8）。
 2. **下载任意版本前强制先请求该版本的入口 Manifest**：
    由于部分启动器自身带有本地文件缓存（如 `.minecraft/versions/<ver>/<ver>.json` 已在磁盘上），有时会跳过 manifest 直接请求具体的库或资源文件。为保持缓存索引一致并支持大版本可变种子更新，**启动器在下载某个游戏版本的具体资源文件前，必须先通过 SDK 请求一次该版本的 `<version>.json`（以及 `<asset_index>.json`）**。
    * 这样可以确保该版本对应的大版本种子（如 `minecraft-1.21-full`）在下载子文件前必定已完成拉取和 `file tree` 展开；
