@@ -35,6 +35,7 @@
 1. **BitTorrent v2（BEP-52）基础格式**：
    * `info["meta version"]` 设为整数 `2`（`i2e`）。
    * `info["name"]` 设为大版本包标识符（如 `minecraft-1.20-full`、`minecraft-1.21-full`），不含路径分隔符 `/`。
+   * `info["piece length"]` 必须为 2 的幂且不小于 `16384`（BEP-52 硬性约束）；NCP 统一取 **`65536`（64 KiB）**，这是 `piece layers` 体积与单文件下载对齐浪费之间的实测最优取值（见《协议规范》§3.1 与 [PENDING.md](../PENDING.md) 的 P-5）。
    * 种子顶层字典必须包含 `piece layers` 字典（即使所有文件均小于或等于 `piece length`，也须写入空字典 `12:piece layersde`）。
    * 种子唯一标识（`infohash`，即 BT v2 InfoHash）为 Bencode 编码后 `info` 字典的 SHA-256 值（64 位小写十六进制字符串）。
    * Bencode 字典的所有 Key 按原始字节序（Lexicographical Order）排序。
