@@ -2,7 +2,7 @@
 
 **NodeStone Compass Protocol（NCP）** —— 一套基于 BitTorrent v2 的开放资源分发协议，以及 NodeStone 官方基于该协议维护的元数据源。
 
-当前版本：**v0.11.1** · 许可证：[Apache-2.0](LICENSE)
+当前版本：**v0.11.2** · 许可证：[Apache-2.0](LICENSE)
 
 ## 文档
 
