@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 概览与最小实现 (v0.11.2)
+# NodeStone Compass Protocol (NCP) — 概览与最小实现 (v0.12.0（草案）)
 
 ## 1. 快速概览（Quick overview）
 
@@ -12,6 +12,7 @@
 * **NSCL**（NodeStone Compass List）：元数据清单文件（`latest.json`），体积约 500 KB，包含入口索引指针（`nsci`）与种子/直出文件获取方式；映射本体在 `direct_file` 里。
 * **NSCI**（NodeStone Compass Index）：`NSFID -> Target Hash` 的映射表。
 * **NSFID**（NodeStone File ID）：文件唯一标识，入口映射内部采用 `url:<Base64>` 格式；`sha256:<Hex>` 用于 `latest.nsci` 指针。
+* **web_seed_mirrors**：NSCL 里的上游资源源镜像表，不参与 InfoHash。
 
 ### 工作流程
 
@@ -68,15 +69,17 @@ NSCL (latest.json)
 
 ### 3. 获取与校验索引
 
-1. **下载清单**：从 `<provider.urls[i]>/v011/<provider.namespace>/latest.json` 下载清单文件，并下载同路径下的签名文件 `latest.json.minisig`。
+1. **下载清单**：从 `<provider.urls[i]>/v012/<provider.namespace>/latest.json` 下载清单文件，并下载同路径下的签名文件 `latest.json.minisig`。
 2. **签名校验（MUST）**：用预配置的 `provider.minisign_keys` 校验 `latest.json.minisig`，算法为 minisign 的 **ED** 模式（Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 默认拒绝）。必须同时校验 `global_sig`（覆盖 `trusted comment`）与签名里的 keynum，并核对 `trusted comment` 包含 `<provider.namespace>`；签名缺失或校验失败即切换下一个源，不得降级为无签名解析。细节见[协议规范 §2](PROTOCOL_SPECIFICATION.md)。
 3. **字段校验**：将 JSON 解析为 `latest`，检查以下三项：
-   * `filetype` 为 `"nscl/v0.11"`。
+   * `filetype` 为 `"nscl/v0.12"`。
    * `namespace` 与 `<provider.namespace>` 一致。
    * `revision` 大于或等于本地已缓存的 `revision`。
 4. **淘汰过期种子并更新本地缓存**：
    * 对比本地缓存中的 `target_hash` 与 `latest.assets.torrents ∪ latest.assets.direct_file` 的 Key 集合，将不在并集中的记录从本地缓存表中全部删除（磁盘上的旧 `.torrent` 与直出文件可异步清理）。
    * 读取 `latest.nsci` 指针，按 §2 格式 2 定位 `assets.direct_file` 条目，取回入口索引文档并校验其整文件 SHA-256，再把其中的 `raw_kv` 写为 `NSFID -> Hash`（重复 Key 即更新 `target_hash`；若 Hash 变化，应清空旧的 `rel_path`/`orig_url`）。
+
+5. **读取镜像表并展开变量**：读取顶层 `web_seed_mirrors`（缺省等价于空对象），按文件的 `subpath` 匹配镜像规则并对规则中的 `${VAR}` 做展开；同一文件得到的镜像 URL 去重后全部作为附加 WebSeed，官方源始终保留。规则语法见[协议规范 §3.5 镜像源重写规则（NCP-Mirror）](PROTOCOL_SPECIFICATION.md)。
 
 ### 4. 从种子 `file tree` 还原 URL 与 WebSeed 下载
 
@@ -87,7 +90,7 @@ BitTorrent v2 种子的 InfoHash 是 `info` 字典的 SHA-256 值（64 位小写
   > 注：不能将整个 URL 或文件名预先做百分号编码后作为扁平文件名存入种子，因为 BT 客户端发起 BEP-19 WebSeed 请求时会自动对文件路径执行一次 URL 路径转义（如 `libtorrent` 的 `escape_path`），预先编码会导致 `%` 被二次转义为 `%25`。
   > 注意区分两种编码：**WebSeed 传输层**的转义由引擎决定、输出小写、服务端会解码还原，无需与协议一致；**`url:` NSFID** 的输入必须按《协议规范》§3.4 的 NCP-URL 编码器（保留 `-._~!*()`、**大写** `%HH`）生成，跨实现逐字节统一。
 * **`info["ns-schemes"]`**：官方源协议头列表（缺省为 `["https://"]`）。
-* **`info["ns-mirrors"]`**（可选）：第三方镜像源（如 BMCLAPI）的主机名替换映射表，格式为 `{ "<host>": ["<mirror_base_url>", ...] }`（Key 与文件树第一级一致，不带端口）。
+* **NSCL 顶层 `web_seed_mirrors`**（可选）：上游资源源的镜像规则表，按文件树第一级主机名 `<host>` 建键，支持前缀剥离与正则替换，不写进种子、不参与 InfoHash；缺少该 host 时可回退读取 `info["ns-mirrors"]` 的字符串前缀形态（legacy），打包端不写该字段。
 
 1. **还原官方 URL 与生成 NSFID**：
    设文件在 `info["file tree"]` 中的路径段列表为 `[host, seg_1, seg_2, ...]`：
@@ -96,8 +99,8 @@ BitTorrent v2 种子的 InfoHash 是 `info` 字典的 SHA-256 值（64 位小写
    * 对除第一级 `host` 外的路径段按 NCP-URL 逐段编码（保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余大写 `%HH`），与 `scheme` 和 `host` 拼接得到官方源 `orig_url`。
    * 对 `orig_url` 进行 Base64 编码得到 `url:<Base64>` 格式的 `NSFID`，写入本地 NSCI 缓存：`NSFID -> (target_hash, rel_path, orig_url)`。
 2. **WebSeed 下载（普通 BT 客户端与 NodeStone SDK）**：
-   * **普通 BT 客户端（Mojang 官方源 WebSeed，仅备用兼容）**：标准 BEP-19 客户端对多文件种子的拼接规则为 `<url-list><info.name>/<rel_path>`。当顶层 `url-list` 指向一个将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态网关时，普通 BT 客户端无需修改即可直接从 Mojang 官方源进行 WebSeed 下载（`info["name"]` 在 NCP 中固定为大版本包标识符，不能靠它承载首层目录）。该 307 网关只是普通 BT 客户端的备用兼容路径（只支持官方源、无法表达 `ns-mirrors`、流量全走网关），NCP 客户端不得依赖；未部署时服务端不写 `url-list`。
-   * **NodeStone SDK（修改 BT 引擎 WebSeed 拼接层，同时支持 Mojang 与 BMCLAPI）**：在 `libtorrent` 等 BT 引擎的 WebSeed URL 构造处增加分支（详见《客户端推荐实现》第 4 节）：当检测到 `info["ns-schemes"]` 时，跳过 `info["name"]`，直接用 `ns-schemes` 拼接 `<scheme>://<host>/<encoded_path>` 作为官方源 WebSeed；同时读取 `info["ns-mirrors"]`，将第一级 `<host>` 替换为对应的镜像源前缀（如 BMCLAPI 的 `https://bmclapi2.bangbang93.com/maven` 或 `/assets`），作为额外 WebSeed 并发或回退下载。
+   * **普通 BT 客户端（Mojang 官方源 WebSeed，仅备用兼容）**：标准 BEP-19 客户端对多文件种子的拼接规则为 `<url-list><info.name>/<rel_path>`。当顶层 `url-list` 指向一个将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态网关时，普通 BT 客户端无需修改即可直接从 Mojang 官方源进行 WebSeed 下载（`info["name"]` 在 NCP 中固定为大版本包标识符，不能靠它承载首层目录）。该 307 网关只是普通 BT 客户端的备用兼容路径（只支持官方源、无法表达镜像表、流量全走网关），NCP 客户端不得依赖；未部署时服务端不写 `url-list`。
+   * **NodeStone SDK（修改 BT 引擎 WebSeed 拼接层，同时支持 Mojang 与 BMCLAPI）**：在 `libtorrent` 等 BT 引擎的 WebSeed URL 构造处增加分支（详见《客户端推荐实现》第 4 节）：当检测到 `info["ns-schemes"]` 时，跳过 `info["name"]`，直接用 `ns-schemes` 拼接 `<scheme>://<host>/<encoded_path>` 作为官方源 WebSeed；同时读取 NSCL 顶层 `web_seed_mirrors`，按 `subpath` 匹配规则、展开 `${VAR}` 求出镜像 URL 作为额外 WebSeed（缺少该 host 时可回退读取 `info["ns-mirrors"]` 的字符串前缀形态），全部与官方源并发或回退下载。
    * **本地轻量 WebSeed 代理（备用）**：无法修改 BT 引擎时，可在本机回环地址启动一个小型 HTTP 服务并注入顶层 `url-list`，由代理解码路径后 307 到官方/镜像 URL（详见《客户端推荐实现》第 4.3 节）。它不是协议合规必需，会增加本地进程与端口成本。
 
 ```python
@@ -157,3 +160,9 @@ def expand_filetree_to_nsci(torrent: dict, target_hash: str, nsci_cache: dict):
      * 若 `res` 为 `DeliveryResult::DirectFile(local_path)`，直接返回 `local_path`。
      * 若 `res` 为 `DeliveryResult::Torrent(torrent_meta)`，进入步骤 4。
   4. 从 `nsci_cache` 取出 `aNSFID` 对应的 `rel_path`（若 `aNSFID` 是首次请求的 `<version>.json` 入口文件，步骤 3 展开种子后 `rel_path` 已写入 `nsci_cache`），交由 BT 引擎通过 P2P 及 WebSeed 下载对应文件，完成后返回本地路径。
+
+## 3. 文档索引
+
+* [确定性打包](DETERMINISTIC_PACKAGING.md)：`ncp-pack-policy/1` 字节级可复现打包规范
+* [命名空间与 ModLoader](NAMESPACES.md)：命名空间划分与 ModLoader 打包策略
+* [推荐镜像源](mirrors/RECOMMENDED_MIRRORS.md)：实测可用的镜像源与前缀剥离规则

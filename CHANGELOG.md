@@ -2,6 +2,26 @@
 
 NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 annotated tag。
 
+## v0.12.0（草案）
+
+镜像表从种子内移到 NSCL、镜像规则支持前缀剥离与正则、`delivery.url` 支持变量、新增确定性打包规范与 ModLoader 命名空间策略。
+
+### 新增
+
+- **NSCL 顶层 `web_seed_mirrors`**：描述上游资源源的镜像表，不参与 InfoHash；规则语法与 Kind A / Kind B 支持范围见[协议规范](docs/PROTOCOL_SPECIFICATION.md)与[推荐镜像源](docs/mirrors/RECOMMENDED_MIRRORS.md)。
+- **`delivery.url` 变量展开**：支持 `${PROVIDER_URL}` 等五个变量与 `$$`，未知变量丢弃并重新校验，见[协议规范](docs/PROTOCOL_SPECIFICATION.md)与[客户端推荐实现](docs/minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)。
+- **确定性打包规范**：`ncp-pack-policy/1` 定义跨实现字节一致的 `.torrent` 产出规则与校验方法，见[确定性打包](docs/DETERMINISTIC_PACKAGING.md)。
+- **ModLoader 命名空间策略**：新增 `modloader_fabric` / `modloader_forge` / `modloader_neoforge` 及打包粒度，见[命名空间与 ModLoader](docs/NAMESPACES.md)。
+
+### 变更
+
+- **镜像表不再写入种子**：服务端改为在 NSCL 写 `web_seed_mirrors`，见[服务端推荐实现](docs/minecraft/SERVER_RECOMMENDED_IMPLEMENTATION.md)；改镜像不再触发 InfoHash 变化，churn 仅剩内容变化，见[待解决问题](docs/PENDING.md)。
+- **客户端改从 NSCL 读镜像规则**：`web_seed_mirrors` 为主路径，`info["ns-mirrors"]` 字符串前缀形态仅作 legacy 回退，见[客户端推荐实现](docs/minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)。
+
+### 不兼容
+
+- **`filetype` 改为 `nscl/v0.12`**：清单路径改为 `/v012/<namespace>/`；v0.11 客户端不会解析 v0.12 清单，`/v011/` 与 `/v012/` 可并行发布，迁移策略见[待解决问题](docs/PENDING.md)的 P-6。
+
 ## v0.11.2 — 2026-12-06
 
 纯文档勘误，**无规范性变更**：协议行为、种子结构、NSFID 编码规则与 NSCL 字段全部沿用 v0.11.0，`filetype` 仍为 `"nscl/v0.11"`，路径版本仍为 `v011`，客户端与服务端无需任何改动。

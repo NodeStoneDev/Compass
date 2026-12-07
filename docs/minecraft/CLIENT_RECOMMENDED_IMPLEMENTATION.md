@@ -1,4 +1,4 @@
-# NodeStone Compass Protocol (NCP) — 客户端推荐实现 (v0.11.1)
+# NodeStone Compass Protocol (NCP) — 客户端推荐实现 (v0.12.0（草案）)
 
 本文档在《概览与最小实现》的基础上，说明客户端接入时的调用约定、批量下载调度、未命中处理、BT 引擎 WebSeed 适配（基于 `libtorrent` 等引擎的 URL 拼接修改）以及可变种子缓存清理实现。
 
@@ -34,7 +34,7 @@
 2. **刷新 `latest.json`**：若仍未命中，且距离上次拉取 `latest.json` 已超过冷却时间（如 60 秒，或本地缓存为空），从 `provider.urls` 重新拉取一次 `latest.json`（执行过期 `target_hash` 清理、按 `latest.nsci` 指针重新取回入口索引文档并更新 `raw_kv` 入口映射），然后重新查库。
 3. **返回未命中错误**：若上述步骤后仍查不到（例如启动器传入了不在官方源内的第三方自定义文件 URL），向上层抛出包含 `(orig_url, nsfid, local_revision)` 的未命中错误，由启动器记录日志并回退至普通 HTTPS 直连下载。
 
-## 4. WebSeed 实现（修改 BT 引擎 URL 拼接层，支持 Mojang 与 BMCLAPI）
+## 4. WebSeed 实现（修改 BT 引擎 URL 拼接层，支持 Mojang 官方源与 BMCLAPI 等镜像源）
 
 ### 1. 标准 BEP-19 拼接机制与跨域名种子的适配
 
@@ -45,59 +45,47 @@
 
 对于 `minecraft-1.20-full`、`minecraft-1.21-full` 这类包含多个 Mojang 官方域名（`piston-meta.mojang.com`、`piston-data.mojang.com`、`libraries.minecraft.net`、`resources.download.minecraft.net`）的多文件种子，`info["file tree"]` 的第一级目录固定为官方源主机名（不带端口）。
 
-为了让 BT 引擎原生支持跨域名 Mojang 官方源 WebSeed 以及存放在 `info["ns-mirrors"]` 中的 BMCLAPI 镜像源 WebSeed（无需在本地启动额外的 HTTP 代理服务），NodeStone SDK 直接修改底层 BT 引擎（如 `libtorrent`）的 WebSeed URL 组装逻辑。这是首选方案；若无法修改 BT 引擎，可参考 §4.3 的本地轻量代理备用方案。
+为了让 BT 引擎原生支持跨域名 Mojang 官方源 WebSeed 以及 NSCL 顶层 `web_seed_mirrors` 中的 BMCLAPI 等镜像源 WebSeed（无需在本地启动额外的 HTTP 代理服务），NodeStone SDK 直接修改底层 BT 引擎（如 `libtorrent`）的 WebSeed URL 组装逻辑。这是首选方案；若无法修改 BT 引擎，可参考 §4.3 的本地轻量代理备用方案。
 
 ### 2. BT 引擎（`libtorrent` 等）URL 拼接层修改说明
 
 在自编译维护的 `libtorrent-rasterbar`（或 Rust / Go BT 引擎）中，对种子元数据解析与 `web_peer_connection` 请求构造处做如下调整：
 
-1. **解析 `info["ns-schemes"]` 与 `info["ns-mirrors"]`**：
-   在加载种子 `info` 字典时（如 `torrent_info::parse_info_section`），读取：
-   * `info["ns-schemes"]`：官方源协议头列表（缺省 `["https://"]`）。
-   * `info["ns-mirrors"]`：主机名到镜像源前缀列表的映射字典（如 `"libraries.minecraft.net" -> ["https://bmclapi2.bangbang93.com/maven"]`）。
-2. **跳过 `info["name"]` 并按文件首层目录 `<host>` 生成官方源与镜像源 WebSeed URL**：
-   在构造多文件 WebSeed 请求 URL 时，当种子包含 `info["ns-schemes"]` 或 `info["ns-mirrors"]` 时，**不再拼接 `info["name"]` 目录层级**，而是将该文件在 `info["file tree"]` 中的路径拆分为第一级主机名 `<host>` 和后续子路径 `<subpath>`（经引擎自带 `escape_path` 编码）：
-   * **Mojang 官方源 WebSeed URL**：取 `ns-schemes` 中的协议头，直接拼接为 `<scheme><host>/<escaped_subpath>`（例如 `https://libraries.minecraft.net/com/mojang/logging/1.1.1/logging-1.1.1.jar`）。
-   * **BMCLAPI 镜像源 WebSeed URL**：在 `info["ns-mirrors"]` 中查找 Key 为 `<host>` 的镜像前缀列表，对每个 `<mirror_prefix>`（去除末尾 `/`）拼接为 `<mirror_prefix>/<escaped_subpath>`（例如 `https://bmclapi2.bangbang93.com/maven/com/mojang/logging/1.1.1/logging-1.1.1.jar`）。
+1. **解析 `info["ns-schemes"]` 与 NSCL 顶层 `web_seed_mirrors`**：
+   在加载种子 `info` 字典时（如 `torrent_info::parse_info_section`）读取 `info["ns-schemes"]`（官方源协议头列表，缺省 `["https://"]`）；SDK 在拉取 `latest.json` 后把顶层 `web_seed_mirrors` 一并交给引擎，按 `file tree` 第一级主机名 `<host>` 取规则列表。规则可为字符串前缀简写或对象；仅当 `web_seed_mirrors` 缺少该 `<host>` 时回退读取 `info["ns-mirrors"]` 的字符串前缀形态（legacy）。客户端必须支持 Kind A（前缀规则），必须支持 Kind B 的可编译子集（`match` 为 `^(?:<literal>)(.*)$` 且 `replace` 为 `<base>/${1}`，等价于 `url=<base>` + `strip=<literal>`）；其它 Kind B 规则无法求值时视为不适用，不得猜测 URL。规则语法见[协议规范](../PROTOCOL_SPECIFICATION.md)（§3.5 镜像源重写规则（NCP-Mirror））。
+2. **跳过 `info["name"]` 并按 `subpath` 生成官方源与镜像源 WebSeed URL**：
+   在构造多文件 WebSeed 请求 URL 时，当种子包含 `info["ns-schemes"]` 时，**不再拼接 `info["name"]` 目录层级**，而是将该文件在 `info["file tree"]` 中的路径拆分为第一级主机名 `<host>` 和后续 `subpath`（去掉主机名、按 NCP-URL 重编码、无开头 `/`、大写 `%HH`）。官方源 URL 取 `ns-schemes` 中的协议头拼为 `<scheme><host>/<subpath>`；镜像源 URL 按 `subpath` 匹配 `web_seed_mirrors[<host>]` 中的规则（Kind A 按 `strip` 剥前缀，Kind B 做全串匹配），按 `priority` 降序、同优先级按数组顺序求值，展开 `${VAR}` 后重新校验为绝对 http(s) 且无 userinfo/Query/Fragment。符合条件的镜像 URL 全部作为附加 WebSeed 注入，官方源 WebSeed 始终保留，结果去重。
 3. **复用引擎原生 Range 调度与 BEP-52 Merkle 校验**：
    通过上述 URL 构造逻辑，BT 引擎内置的 WebSeed 连接器可直接向 Mojang 官方 CDN 及 BMCLAPI 镜像源发起带 `Range: bytes=<start>-<end>` 的 HTTP/HTTPS 请求，并在引擎内部自动完成 BEP-52 的 `pieces root` / `piece layers` Merkle 树校验、落盘及向其他 P2P 节点做种。
 
-以下 Python 函数展示了引擎根据 `info["ns-schemes"]` 与 `info["ns-mirrors"]` 为种子内任意文件生成 WebSeed URL 列表的等价逻辑：
+以下 Python 函数展示了引擎根据 `info["ns-schemes"]` 与 NSCL `web_seed_mirrors` 为种子内任意文件生成 WebSeed URL 列表的等价逻辑（`expand` 见第 6 节）；Kind B 的可编译子集在加载时已转为 `url`/`strip` 形式：
 
 ```python
 from urllib.parse import quote
 
-def build_file_webseed_urls(info: dict, file_tree_segments: list[str]) -> list[str]:
-    """
-    根据种子的 info['ns-schemes'] 与 info['ns-mirrors']，
-    为 file_tree 中的单个文件（segments = [host, seg_1, seg_2, ...]）生成全部 WebSeed URL（官方源 + BMCLAPI 等镜像源）。
-    """
-    host = file_tree_segments[0].strip().lower()
-    encoded_subpath = "/".join(quote(seg, safe="-._~!*()") for seg in file_tree_segments[1:])
-
+def build_file_webseed_urls(info: dict, mirrors: list, segments: list[str], ctx: dict) -> list[str]:
+    """segments = [host, seg_1, ...]；mirrors = NSCL web_seed_mirrors[host] 的规则列表。"""
+    host = segments[0].strip().lower()
+    subpath = "/".join(quote(s, safe="-._~!*()") for s in segments[1:])
     urls = []
-
-    # 1. 拼接 Mojang 官方源 WebSeed URL
-    schemes = info.get("ns-schemes") or ["https://"]
-    if isinstance(schemes, str):
-        schemes = [schemes]
-    for raw_scheme in schemes:
-        clean = raw_scheme.strip().lower().rstrip(":/")
-        scheme = f"{clean}://" if clean in ("http", "https") else "https://"
-        urls.append(f"{scheme}{host}/{encoded_subpath}")
-
-    # 2. 拼接 info['ns-mirrors'] 中的 BMCLAPI 等镜像源 WebSeed URL
-    mirrors_map = info.get("ns-mirrors") or {}
-    if isinstance(mirrors_map, dict):
-        mirror_prefixes = mirrors_map.get(host) or []
-        if isinstance(mirror_prefixes, str):
-            mirror_prefixes = [mirror_prefixes]
-        for prefix in mirror_prefixes:
-            clean_prefix = prefix.strip().rstrip("/")
-            if clean_prefix:
-                urls.append(f"{clean_prefix}/{encoded_subpath}")
-
-    return urls
+    for raw in info.get("ns-schemes") or ["https://"]:
+        clean = raw.strip().lower().rstrip(":/")
+        urls.append(f"{clean or 'https'}://{host}/{subpath}")          # 官方源始终保留
+    def pri(x): return -(x.get("priority", 0) if isinstance(x, dict) else 0)
+    for r in sorted(mirrors or [], key=pri):
+        if isinstance(r, str):
+            r = {"url": r}                                             # 字符串前缀简写
+        if "url" in r:                                                 # Kind A
+            strip = r.get("strip", "")
+            if strip and not subpath.startswith(strip):
+                continue
+            base = expand(r["url"], ctx)
+            if base:
+                urls.append(base + "/" + subpath[len(strip):])
+    if not mirrors:                                                    # legacy 回退
+        for p in info.get("ns-mirrors", {}).get(host, []):
+            urls.append(p.rstrip("/") + "/" + subpath)
+    return list(dict.fromkeys(urls))                                   # 去重
 ```
 
 ### 3. 备用方案：本地轻量 WebSeed 代理（无法修改 BT 引擎时）
@@ -301,3 +289,20 @@ def expand_filetree_to_db(torrent: dict, infohash: str, db_conn):
 
 * **磁盘种子与直出文件的异步清理**：
   数据库中的旧 `target_hash` 在拉取 `latest.json` 时已同步清除；至于磁盘 `.nodestone/torrents/` 下对应的旧 `<infohash>.torrent` 以及 BT 引擎中挂载的旧任务，无需阻塞清单拉取流程，由客户端在后台空闲或启动时异步扫描并删除不在当前 `torrents_state` 中的 `.torrent`。直出文件按 SHA-256 内容寻址存放在 `.nodestone/files/<sha256>`，可按 `direct_files_state.last_used_at` 做 LRU 异步 GC。
+
+## 6. `delivery.url` 变量展开
+
+`delivery.url` 允许在路径中引用变量：`${PROVIDER_URL}`（清单所在 Provider 根 URL）、`${MANIFEST_URL}`（等价于 `${PROVIDER_URL}/v012/${NAMESPACE}`）、`${NAMESPACE}`、`${REVISION}`、`${HASH}`（当前条目的 64 位小写 SHA-256）。变量名形如 `[A-Z][A-Z0-9_]*`，`$$` 表示字面 `$`。任何未定义或未识别的变量均视为该 URL 无效并丢弃，不得保留 `${...}` 原样请求。展开后校验为无 userinfo 的绝对 http(s) URL，且 `${HASH}` 替换值必须匹配 `^[0-9a-f]{64}$`。推荐写法为 `"${MANIFEST_URL}/torrents/${HASH}.torrent"`。变量同样适用于 NSCL 顶层 `web_seed_mirrors` 中的 `url` 与 `replace` 字段，客户端与打包器需共用同一展开函数：
+
+```python
+import re
+def expand(t: str, ctx: dict) -> str | None:
+    for name in re.findall(r"\$\{([A-Z][A-Z0-9_]*)\}", t):
+        if name not in ctx:
+            return None                          # 未定义变量 → 丢弃
+    out = re.sub(r"\$\$|\$\{[A-Z][A-Z0-9_]*\}",
+                 lambda m: "$" if m.group() == "$$" else ctx[m.group()[2:-1]], t)
+    return out if "${" not in out and valid_http_url(out) else None
+```
+
+`web_seed_mirrors` 的消费要点见第 4 节：按 `subpath` 匹配、按 `priority` 降序再按数组顺序求值、所有命中的镜像 URL 全部作为附加 WebSeed 注入、`info["ns-schemes"]` 产生的官方源 WebSeed 始终保留；客户端必须支持 Kind A，必须支持 Kind B 的可编译子集，无法求值的规则直接忽略、不得猜测 URL。

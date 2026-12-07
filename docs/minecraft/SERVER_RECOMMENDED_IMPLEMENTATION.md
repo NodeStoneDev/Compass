@@ -1,6 +1,6 @@
-# NodeStone Compass Protocol (NCP) — 服务端推荐实现 (v0.11.1)
+# NodeStone Compass Protocol (NCP) — 服务端推荐实现 (v0.12.0（草案）)
 
-本文档说明服务端打包（Packer）、大版本可变种子组织策略、WebSeed 字段（`info["ns-schemes"]` 与 `info["ns-mirrors"]`）写入规范以及 NSCL（`latest.json`）清单构建发布流程。
+本文档说明服务端打包（Packer）、大版本可变种子组织策略、WebSeed 字段（`info["ns-schemes"]` 与 NSCL 顶层 `web_seed_mirrors`）写入规范以及 NSCL（`latest.json`）清单构建发布流程。
 
 ## 1. 资源分类与打包策略
 
@@ -48,18 +48,10 @@
      在 `file tree` 中的层级为：`libraries.minecraft.net` -> `com` -> `mojang` -> `logging` -> `1.1.1` -> `logging-1.1.1.jar`。
    * 示例 3：`https://resources.download.minecraft.net/ab/ab1234567890abcdef1234567890abcdef123456`
      在 `file tree` 中的层级为：`resources.download.minecraft.net` -> `ab` -> `ab1234567890abcdef1234567890abcdef123456`。
-3. **WebSeed 信息写入规范（`info["ns-schemes"]`、`info["ns-mirrors"]` 与 `url-list`）**：
+3. **WebSeed 信息写入规范（`info["ns-schemes"]`、NSCL 顶层 `web_seed_mirrors` 与 `url-list`）**：
    * **`info["ns-schemes"]`**：在 `info` 字典内写入官方源协议头列表（如 `["https://"]`）。
-   * **`info["ns-mirrors"]`**：在 `info` 字典内写入第三方镜像源（如 BMCLAPI）的主机名替换映射字典（`dict<string, list<string>>`，Key 为 `file tree` 第一级主机名，Value 为镜像源目标 URL 前缀列表，末尾不带 `/`）。将 `ns-schemes` 与 `ns-mirrors` 放入 `info` 字典可确保磁力链接（BEP-9 `ut_metadata`）客户端也能完整获取 WebSeed 配置。
-     ```json
-     "ns-mirrors": {
-       "libraries.minecraft.net": ["https://bmclapi2.bangbang93.com/maven"],
-       "piston-data.mojang.com": ["https://bmclapi2.bangbang93.com"],
-       "piston-meta.mojang.com": ["https://bmclapi2.bangbang93.com"],
-       "resources.download.minecraft.net": ["https://bmclapi2.bangbang93.com/assets"]
-     }
-     ```
-   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodest.one/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达 `ns-mirrors`），NCP 客户端不依赖它；若未部署该端点，则顶层不写入 `url-list`。
+   * **镜像表写在 NSCL 的 `web_seed_mirrors`**：镜像规则表是 NSCL 顶层字段，按 `file tree` 第一级主机名建键，支持前缀剥离（`strip`）与正则替换（`match`/`replace`）；种子内不写 `ns-mirrors`，镜像表不参与 InfoHash。规则语法见[协议规范](../PROTOCOL_SPECIFICATION.md)（§3.5 镜像源重写规则（NCP-Mirror）），实测可用的镜像配置见[推荐镜像源](../mirrors/RECOMMENDED_MIRRORS.md)。
+   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodest.one/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达镜像表），NCP 客户端不依赖它；若未部署该端点，则顶层不写入 `url-list`。
 4. **Tracker、`.torrent` 直链与做种节点（Seeder）部署**：
    * 种子顶层写入 `announce` 及 `announce-list`（填入官方或镜像源的 Tracker 地址）。
    * 服务端将完整 `.torrent` 文件发布至 CDN 并在 `delivery.url` 中提供直链，同时在发布前确保 Seeder 节点已挂载该完整种子（含 `piece layers`）并处于做种状态。
@@ -109,10 +101,18 @@ def nsfid_from_file_tree(info: dict, segments: list[str]) -> tuple[str, str]:
    * 对索引文档做紧凑 JSON 序列化，计算其整文件 SHA-256，以该 SHA-256 为 Key 在 `assets.direct_file` 中写入 `delivery`（内嵌 `integrated` 或带签名参数的 `url` 皆可），并把 `latest.json` 顶层 `nsci` 设为 `sha256:<该 SHA-256>`。
    * 由于索引文档与 `assets.direct_file` 的内嵌载荷计入清单体积，`latest.json` 体积预算约 500 KB，服务端应控制在此量级以内。
 3. **递增 `revision` 与填写元数据**：
-   * `filetype` 设为 `"nscl/v0.11"`。
+   * `filetype` 设为 `"nscl/v0.12"`。
    * `namespace` 设为当前命名空间（如 `"minecraft"`）。
    * `revision` 在上一版已发布清单的基础上单调递增。
    * 填写构建节点标识 `generatedBy` 与 UTC 时间戳 `generateDate`（ISO 8601 格式）。
 4. **minisign 签名与发布**：
    * 使用服务端私钥对生成的 `latest.json` 进行 minisign 签名，生成 `latest.json.minisig`。**必须使用 ED 模式**（`minisign -S -H`，即 Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 模式客户端默认拒绝）。`trusted comment` 写入 `namespace:<namespace> revision:<revision> date:<generateDate>`，该注释由独立的 `global_sig` 保护，客户端会一并校验。
-   * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，再将 `latest.json` 与 `latest.json.minisig` 发布到 `/v011/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。
+   * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，再将 `latest.json` 与 `latest.json.minisig` 发布到 `/v012/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。
+
+## 5. 确定性打包
+
+打包器遵循策略标识 `ncp-pack-policy/1`：给定同一份上游输入集合与同一策略，任意实现、任意时间、任意机器产出的 `.torrent` 字节完全相同，InfoHash 自然相同。要点包括 Bencode 字典按原始字节排序、整数无前导零、`piece length` 固定 65536、禁止 `creation date` 等自由字段、顶层不写 `url-list`。打包器需提供 `--print-infohash` 与 `--verify`，跨实现用同一 fixture 比对 InfoHash 与 `.torrent` SHA-256；规范全文见[确定性打包](../DETERMINISTIC_PACKAGING.md)。
+
+## 6. ModLoader 命名空间
+
+命名空间在 `minecraft` 之外还包括 `modloader_fabric`、`modloader_forge`、`modloader_neoforge`（命名约定 `modloader_<loader>`）。一个 `latest.json` 只服务一个命名空间，每个命名空间一个 Provider，共用一个 Client；ModLoader 按 MC 版本打包为 `fabric-<mc>-full`、`forge-<mc>-full`、`neoforge-<mc>-full`，跨命名空间不去重。打包粒度与发布策略见[命名空间](../NAMESPACES.md)。
