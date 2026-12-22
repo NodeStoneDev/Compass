@@ -59,7 +59,7 @@
 
 **清单签名（ED minisign，客户端 MUST 支持）**：
 
-1. 服务端必须为每个 `latest.json` 在同路径发布签名文件 `latest.json.minisig`。客户端必须**先校验签名、再解析清单**；签名缺失、无法校验或校验失败时，该源作废，直接切换下一个源，**不得**降级为无签名解析。
+1. 服务端必须为每个 `latest.json` 在同路径发布签名文件 `latest.json.<revision>.minisig`，其中 `<revision>` 是该清单顶层 `revision` 的十进制值（例如 `latest.json.7.minisig`）。同一 `revision` 的签名文件一经发布不得覆盖或删除；服务端必须先发布签名文件，再原子更新 `latest.json`。客户端只可从**未经验证**的清单字节中读取顶层 `revision`（必须为正整数）来定位签名文件，验签通过前不得信任清单的任何其它字段；签名缺失、无法校验或校验失败时，该源作废，直接切换下一个源，**不得**降级为无签名解析。
 2. 签名算法为 minisign 的 **ED** 模式：Ed25519 签名，签名对象是文件的 **BLAKE2b-512 预哈希值**（对应 minisign 的 `SIGALG_HASHED = "ED"`）。客户端 **MUST** 支持该模式；`Ed`（legacy，直接对整文件签名）为可选兼容，默认应拒绝（等价于 `minisign -V -H`）。
 3. 签名文件为 4 行文本：`untrusted comment: <任意文本>`、`base64(<SigStruct>)`、`trusted comment: <任意文本>`、`base64(<global_sig>)`。`SigStruct` 为 74 字节：2 字节算法标识（`ED`）、8 字节 keynum、64 字节 Ed25519 签名；`global_sig` 为 64 字节 Ed25519 签名，签名对象为 `SigStruct 的签名部分 ‖ trusted comment 字节`。
 4. 客户端必须校验 `SigStruct` 中的 keynum 与预配置公钥（`provider.minisign_keys`，格式为 2 行：`untrusted comment:` 行 + `base64(2 字节 "Ed" ‖ 8 字节 keynum ‖ 32 字节公钥)`）中的某个 keynum 一致，并用该公钥验证签名；**必须同时验证 `global_sig`**，否则 `trusted comment` 可被任意篡改。

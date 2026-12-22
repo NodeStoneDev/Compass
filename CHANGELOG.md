@@ -21,6 +21,7 @@ NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 an
 ### 不兼容
 
 - **`filetype` 改为 `nscl/v0.12`**：清单路径改为 `/v012/<namespace>/`；v0.11 客户端不会解析 v0.12 清单，`/v011/` 与 `/v012/` 可并行发布，迁移策略见[待解决问题](docs/PENDING.md)的 P-6。
+- **清单签名文件改为 `latest.json.<revision>.minisig`**：签名文件与清单 `revision` 一一对应且不可变；客户端只可用未经验证的顶层 `revision` 定位签名文件，验签通过前不得信任清单其它字段；服务端须先写签名文件再替换 `latest.json`，消除签名与清单更新不同步的窗口。v0.11 的 `latest.json.minisig` 保持不变。
 
 ## v0.11.2 — 2026-12-06
 

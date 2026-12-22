@@ -69,8 +69,8 @@ NSCL (latest.json)
 
 ### 3. 获取与校验索引
 
-1. **下载清单**：从 `<provider.urls[i]>/v012/<provider.namespace>/latest.json` 下载清单文件，并下载同路径下的签名文件 `latest.json.minisig`。
-2. **签名校验（MUST）**：用预配置的 `provider.minisign_keys` 校验 `latest.json.minisig`，算法为 minisign 的 **ED** 模式（Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 默认拒绝）。必须同时校验 `global_sig`（覆盖 `trusted comment`）与签名里的 keynum，并核对 `trusted comment` 包含 `<provider.namespace>`；签名缺失或校验失败即切换下一个源，不得降级为无签名解析。细节见[协议规范 §2](PROTOCOL_SPECIFICATION.md)。
+1. **下载清单与签名**：从 `<provider.urls[i]>/v012/<provider.namespace>/latest.json` 下载清单文件；仅读取未经验证的顶层 `revision`，再从同路径下载签名文件 `latest.json.<revision>.minisig`。
+2. **签名校验（MUST）**：用预配置的 `provider.minisign_keys` 校验签名文件，算法为 minisign 的 **ED** 模式（Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 默认拒绝）。必须同时校验 `global_sig`（覆盖 `trusted comment`）与签名里的 keynum，并核对 `trusted comment` 包含 `<provider.namespace>`；验签通过前不得信任清单的其它字段。签名缺失或校验失败即切换下一个源，不得降级为无签名解析。细节见[协议规范 §2](PROTOCOL_SPECIFICATION.md)。
 3. **字段校验**：将 JSON 解析为 `latest`，检查以下三项：
    * `filetype` 为 `"nscl/v0.12"`。
    * `namespace` 与 `<provider.namespace>` 一致。
