@@ -104,9 +104,9 @@
 
 | 量 | 值 |
 | :--- | :--- |
-| InfoHash | `8bd8e06c0d756ef44740ef8271fce2a8001236e8bd7d4766e5ef3b18d7c103b3` |
+| InfoHash | `eff268a944a43a1a9e1235f4fc37bc342f8ac6f0c8f03fd242953ad511982633` |
 | `.torrent` 字节数 | `429` |
-| `.torrent` SHA-256 | `cf4f0775ed6407435b45617a8bd935a39c56236222cb08409604d063964dd967` |
+| `.torrent` SHA-256 | `d067b04775eb4bf45403d9e8762bfdc6f4856e775ae431da7a9a78ea7a92575a` |
 
 - 回归集还应覆盖路径含 `! * ( )`、空格、非 ASCII、大小写混合，以及输入 URL 带 `%HH` 预编码的用例。
 
@@ -152,7 +152,7 @@ def bencode(x):
 
 def pieces_root(data: bytes) -> bytes:
     """BEP-52 单块文件 Merkle 根；本 fixture 两文件均小于块大小。"""
-    return sha256(data.ljust(BLOCK, b"\0"))       # 单叶即根
+    return sha256(data)                            # 单叶即根；短块不补数据
 
 
 def build_info():
