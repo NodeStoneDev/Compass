@@ -54,12 +54,12 @@ NSCL (latest.json)
 ### 1. 预配置常量
 
 * `provider.namespace`（string）：命名空间（例如 Minecraft 本体为 `minecraft`）。
-* `provider.urls`（list/string）：NSCL 文件的 HTTP(S) 源地址列表。
+* `provider.urls`（list/string）：Provider 根地址列表，只写协议、主机（可含端口）和可选的路径前缀（如 `https://compass.nodest.one`），不含 `/v012/<namespace>/latest.json`；客户端去掉末尾 `/` 后追加 `/v012/<provider.namespace>/latest.json`。
 * `provider.minisign_keys`（list/string）：minisign 公钥列表（Ed25519，例如 `RWSDsxUzF3dwx5sVM6sxlIE1S2HzTJtaOtEOSKQiX6ArWc7u3hcDcaTk`）。
 
 ### 2. NodeStone File ID（NSFID）的格式
 
-`url:` NSFID 的输入必须先经过 **NCP-URL 规范化**（见[协议规范 §3.4](PROTOCOL_SPECIFICATION.md#4-url-规范化ncp-url)，严格于 RFC 3986 §6.2.2），再按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行）：
+`url:` NSFID 的输入必须先经过 **NCP-URL 规范化**（见[协议规范 §3.4](PROTOCOL_SPECIFICATION.md#34-url-规范化ncp-url)，严格于 RFC 3986 §6.2.2），再按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行）：
 
 * **格式 1**：`url:<Base64(NCP-URL 规范化后的 URL)>`
   * **来源约束**：规范化后的 URL 必须由种子 `info["file tree"]` 的路径段重建（§3.4 规则 7），打包方不得直接对上游原始 URL 规范化后写入，避免上游预编码字符导致两端键不一致。
@@ -69,7 +69,7 @@ NSCL (latest.json)
 
 ### 3. 获取与校验索引
 
-1. **下载清单与签名**：从 `<provider.urls[i]>/v012/<provider.namespace>/latest.json` 下载清单文件；仅读取未经验证的顶层 `revision`，再从同路径下载签名文件 `latest.json.<revision>.minisig`。
+1. **下载清单与签名**：从 `<provider.urls[i]>/v012/<provider.namespace>/latest.json` 下载清单文件；仅读取未经验证的顶层 `revision`（非负整数，最短十进制表示），再从同路径下载签名文件 `latest.json.<revision>.minisig`。
 2. **签名校验（MUST）**：用预配置的 `provider.minisign_keys` 校验签名文件，算法为 minisign 的 **ED** 模式（Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 默认拒绝）。必须同时校验 `global_sig`（覆盖 `trusted comment`）与签名里的 keynum，并核对 `trusted comment` 包含 `<provider.namespace>`；验签通过前不得信任清单的其它字段。签名缺失或校验失败即切换下一个源，不得降级为无签名解析。细节见[协议规范 §2](PROTOCOL_SPECIFICATION.md)。
 3. **字段校验**：将 JSON 解析为 `latest`，检查以下三项：
    * `filetype` 为 `"nscl/v0.12"`。
@@ -79,28 +79,28 @@ NSCL (latest.json)
    * 对比本地缓存中的 `target_hash` 与 `latest.assets.torrents ∪ latest.assets.direct_file` 的 Key 集合，将不在并集中的记录从本地缓存表中全部删除（磁盘上的旧 `.torrent` 与直出文件可异步清理）。
    * 读取 `latest.nsci` 指针，按 §2 格式 2 定位 `assets.direct_file` 条目，取回入口索引文档并校验其整文件 SHA-256，再把其中的 `raw_kv` 写为 `NSFID -> Hash`（重复 Key 即更新 `target_hash`；若 Hash 变化，应清空旧的 `rel_path`/`orig_url`）。
 
-5. **读取镜像表并展开变量**：读取顶层 `web_seed_mirrors`（缺省等价于空对象），按文件的 `subpath` 匹配镜像规则并对规则中的 `${VAR}` 做展开；同一文件得到的镜像 URL 去重后全部作为附加 WebSeed，官方源始终保留。规则语法见[协议规范 §3.5 镜像源重写规则（NCP-Mirror）](PROTOCOL_SPECIFICATION.md)。
+5. **读取镜像表并展开变量**：读取顶层 `web_seed_mirrors`（缺省等价于空对象），按文件的 `subpath` 取最长 `from` 前缀匹配的唯一挂载项，对其 `to` 中每个基地址展开 `${VAR}` 并校验；同一文件得到的合法镜像 URL 去重后作为附加 WebSeed，官方源始终保留。挂载表语法见[协议规范 §3.5 镜像源挂载规则（NCP-Mirror）](PROTOCOL_SPECIFICATION.md)。
 
 ### 4. 从种子 `file tree` 还原 URL 与 WebSeed 下载
 
 BitTorrent v2 种子的 InfoHash 是 `info` 字典的 SHA-256 值（64 位小写十六进制字符串），目录结构保存在 `info["file tree"]` 中。
 
 在 NCP 种子中：
-* **`info["file tree"]` 目录结构**：第一级目录固定为官方源主机名（DNS 名或 IPv4 点分十进制，小写、不含端口；非默认端口或 IPv6 无法作为第一级主机名放入文件树），后续各级目录与文件名为**百分号解码（Unescaped）后的原始 UTF-8 字符串**。
+* **`info["file tree"]` 目录结构**：第一级目录固定为官方源主机名（DNS 名或 IPv4 点分十进制，小写；含非默认端口时为 `host:port`；IPv6 不能作为第一级主机名），后续各级目录与文件名为**百分号解码（Unescaped）后的原始 UTF-8 字符串**。
   > 注：不能将整个 URL 或文件名预先做百分号编码后作为扁平文件名存入种子，因为 BT 客户端发起 BEP-19 WebSeed 请求时会自动对文件路径执行一次 URL 路径转义（如 `libtorrent` 的 `escape_path`），预先编码会导致 `%` 被二次转义为 `%25`。
   > 注意区分两种编码：**WebSeed 传输层**的转义由引擎决定、输出小写、服务端会解码还原，无需与协议一致；**`url:` NSFID** 的输入必须按《协议规范》§3.4 的 NCP-URL 编码器（保留 `-._~!*()`、**大写** `%HH`）生成，跨实现逐字节统一。
 * **`info["ns-schemes"]`**：官方源协议头列表（缺省为 `["https://"]`）。
-* **NSCL 顶层 `web_seed_mirrors`**（可选）：上游资源源的镜像规则表，按文件树第一级主机名 `<host>` 建键，支持前缀剥离与正则替换，不写进种子、不参与 InfoHash；缺少该 host 时可回退读取 `info["ns-mirrors"]` 的字符串前缀形态（legacy），打包端不写该字段。
+* **NSCL 顶层 `web_seed_mirrors`**（可选）：上游资源源的镜像挂载表，按文件树第一级目录（`<host>` 或 `<host:port>`）建键，使用按 `subpath` 最长前缀匹配的 `from`/`to`/`note` 挂载项，不写进种子、不参与 InfoHash；缺少顶层 `web_seed_mirrors` 或其中该 host 键时可回退读取 `info["ns-mirrors"]` 的字符串前缀形态（legacy），打包端不写该字段。
 
 1. **还原官方 URL 与生成 NSFID**：
-   设文件在 `info["file tree"]` 中的路径段列表为 `[host, seg_1, seg_2, ...]`：
+   设文件在 `info["file tree"]` 中的路径段列表为 `[host[:port], seg_1, seg_2, ...]`，第一级无端口时即 `host`：
    * 相对路径 `rel_path` 为各级原始名称用 `/` 拼接（如 `libraries.minecraft.net/com/mojang/logging/1.1.1/logging-1.1.1.jar`）。
    * 读取协议列表 `schemes = torrent["info"].get("ns-schemes") or ["https://"]`。
-   * 对除第一级 `host` 外的路径段按 NCP-URL 逐段编码（保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余大写 `%HH`），与 `scheme` 和 `host` 拼接得到官方源 `orig_url`。
-   * 对 `orig_url` 进行 Base64 编码得到 `url:<Base64>` 格式的 `NSFID`，写入本地 NSCI 缓存：`NSFID -> (target_hash, rel_path, orig_url)`。
+   * 对除第一级目录 `host[:port]` 外的路径段按 NCP-URL 逐段编码（保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余大写 `%HH`），与 `scheme` 和第一级目录拼接得到官方源 `orig_url`。
+   * 对 `orig_url`（使用 `ns-schemes` 的第一项协议头，每文件只产生一条 `NSFID`；其余项仅用于官方源 WebSeed）进行 Base64 编码得到 `url:<Base64>` 格式的 `NSFID`，写入本地 NSCI 缓存：`NSFID -> (target_hash, rel_path, orig_url)`。
 2. **WebSeed 下载（普通 BT 客户端与 NodeStone SDK）**：
-   * **普通 BT 客户端（Mojang 官方源 WebSeed，仅备用兼容）**：标准 BEP-19 客户端对多文件种子的拼接规则为 `<url-list><info.name>/<rel_path>`。当顶层 `url-list` 指向一个将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态网关时，普通 BT 客户端无需修改即可直接从 Mojang 官方源进行 WebSeed 下载（`info["name"]` 在 NCP 中固定为大版本包标识符，不能靠它承载首层目录）。该 307 网关只是普通 BT 客户端的备用兼容路径（只支持官方源、无法表达镜像表、流量全走网关），NCP 客户端不得依赖；未部署时服务端不写 `url-list`。
-   * **NodeStone SDK（修改 BT 引擎 WebSeed 拼接层，同时支持 Mojang 与 BMCLAPI）**：在 `libtorrent` 等 BT 引擎的 WebSeed URL 构造处增加分支（详见《客户端推荐实现》第 4 节）：当检测到 `info["ns-schemes"]` 时，跳过 `info["name"]`，直接用 `ns-schemes` 拼接 `<scheme>://<host>/<encoded_path>` 作为官方源 WebSeed；同时读取 NSCL 顶层 `web_seed_mirrors`，按 `subpath` 匹配规则、展开 `${VAR}` 求出镜像 URL 作为额外 WebSeed（缺少该 host 时可回退读取 `info["ns-mirrors"]` 的字符串前缀形态），全部与官方源并发或回退下载。
+   * **普通 BT 客户端（Mojang 官方源 WebSeed，仅备用兼容）**：标准 BEP-19 客户端对多文件种子的拼接规则为 `<url-list><info.name>/<rel_path>`。当顶层 `url-list` 指向一个将 `/<info.name>/<host[:port]>/<subpath>` 307 重定向至 `https://<host[:port]>/<subpath>` 的无状态网关时，普通 BT 客户端无需修改即可直接从 Mojang 官方源进行 WebSeed 下载（`info["name"]` 在 NCP 中固定为大版本包标识符，不能靠它承载首层目录）。该 307 网关只是普通 BT 客户端的备用兼容路径（只支持官方源、无法表达镜像表、流量全走网关），NCP 客户端不得依赖；未部署时发布环节不注入 `url-list`（注入发生在策略产物之外，不参与确定性比对，见《确定性打包》）。
+   * **NodeStone SDK（修改 BT 引擎 WebSeed 拼接层，同时支持 Mojang 与 BMCLAPI）**：在 `libtorrent` 等 BT 引擎的 WebSeed URL 构造处增加分支（详见《客户端推荐实现》第 4 节）：当检测到 `info["ns-schemes"]` 时，跳过 `info["name"]`，直接用 `ns-schemes` 拼接 `<scheme>://<host[:port]>/<encoded_path>` 作为官方源 WebSeed；同时读取 NSCL 顶层 `web_seed_mirrors`，按 `subpath` 取最长 `from` 匹配的挂载项、展开 `to` 中各基地址的 `${VAR}` 求出镜像 URL 作为额外 WebSeed（仅在该 host 键缺失时可回退读取 `info["ns-mirrors"]` 的字符串前缀形态），全部与官方源并发或回退下载。
    * **本地轻量 WebSeed 代理（备用）**：无法修改 BT 引擎时，可在本机回环地址启动一个小型 HTTP 服务并注入顶层 `url-list`，由代理解码路径后 307 到官方/镜像 URL（详见《客户端推荐实现》第 4.3 节）。它不是协议合规必需，会增加本地进程与端口成本。
 
 ```python
@@ -119,13 +119,13 @@ def expand_filetree_to_nsci(torrent: dict, target_hash: str, nsci_cache: dict):
         host = segments[0].strip().lower()
         rel_path = "/".join([host] + segments[1:])
         encoded_path = "/".join(quote(seg, safe="-._~!*()") for seg in segments[1:])
-        for raw_scheme in schemes:
-            clean = raw_scheme.strip().lower().rstrip(":/")
-            scheme = f"{clean}://" if clean in ("http", "https") else "https://"
-            orig_url = f"{scheme}{host}/{encoded_path}"
-            b64 = base64.b64encode(orig_url.encode("utf-8")).decode("ascii")
-            nsfid = f"url:{b64}"
-            nsci_cache[nsfid] = (target_hash, rel_path, orig_url)
+        raw_scheme = schemes[0]                                       # 只取第一项协议头
+        clean = raw_scheme.strip().lower().rstrip(":/")
+        scheme = f"{clean}://" if clean in ("http", "https") else "https://"
+        orig_url = f"{scheme}{host}/{encoded_path}"
+        b64 = base64.b64encode(orig_url.encode("utf-8")).decode("ascii")
+        nsfid = f"url:{b64}"
+        nsci_cache[nsfid] = (target_hash, rel_path, orig_url)        # 每文件一条 NSFID
 ```
 
 ### 5. 核心方法定义
@@ -163,6 +163,12 @@ def expand_filetree_to_nsci(torrent: dict, target_hash: str, nsci_cache: dict):
 
 ## 3. 文档索引
 
+* [协议规范](PROTOCOL_SPECIFICATION.md)：`nsci` 与 `torrents`/`direct_file` 分离设计、`latest.json` 字段表与 ED minisign 签名要求、BT v2 种子结构与完整示例
+* [概览与最小实现](OVERVIEW.md)：本文档，术语、整体流程、预配置、NSFID 编码与最小可用实现
+* [客户端推荐实现](minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)：调用约定、批量下载调度、WebSeed 引擎适配与本地缓存清理
+* [服务端推荐实现](minecraft/SERVER_RECOMMENDED_IMPLEMENTATION.md)：大版本打包策略、Packer 打包规范、WebSeed 字段配置与 NSCL 发布流程
 * [确定性打包](DETERMINISTIC_PACKAGING.md)：`ncp-pack-policy/1` 字节级可复现打包规范
-* [命名空间与 ModLoader](NAMESPACES.md)：命名空间划分与 ModLoader 打包策略
-* [推荐镜像源](mirrors/RECOMMENDED_MIRRORS.md)：实测可用的镜像源与前缀剥离规则
+* [命名空间与 ModLoader](NAMESPACES.md)：命名空间划分、ModLoader 热门种子粒度与长尾交付
+* [推荐镜像源](mirrors/RECOMMENDED_MIRRORS.md)：实测可用的镜像源与挂载表配置
+* [待解决问题](PENDING.md)：可变大版本种子的 churn 成本等已知未解问题
+* [变更日志](../CHANGELOG.md)：各版本变更要点

@@ -1,10 +1,10 @@
 # NCP 确定性打包规范（ncp-pack-policy/1）
 
-本规范定义 NCP 种子打包的确定性约束，策略标识为 `ncp-pack-policy/1`。规范性措辞与 [协议规范](PROTOCOL_SPECIFICATION.md) 一致。
+本规范定义 NCP 种子打包的确定性约束，策略标识为 `ncp-pack-policy/1`；`piece length` 等策略参数随策略配置一同参与确定性定义。规范性措辞与 [协议规范](PROTOCOL_SPECIFICATION.md) 一致。
 
 ## 1 定义与适用范围
 
-- **确定性**：给定同一份上游输入集合与同一份 policy，任意实现、任意机器、任意时间打包产出的 `.torrent` 字节完全相同。
+- **确定性**：给定同一份上游输入集合与同一份策略配置（`ncp-pack-policy/1` 及 `piece length` 等参数），任意实现、任意机器、任意时间打包产出的 `.torrent` 字节完全相同。
 - **InfoHash 一致是推论**：BT v2 的 InfoHash 为 Bencode 编码后 `info` 字典的 SHA-256。`info` 字节一致，则 InfoHash 必然一致；规范直接约束的是字节，不反过来用 InfoHash 反推字节。
 - **适用范围**：NCP 全部 BT v2（BEP-52）种子，含 `minecraft` 与各 modloader 命名空间。直出单文件（`assets.direct_file`）不属于种子打包，不适用本规范。
 - 上游资源在纳入种子前按本节闭包固定；下载失败或字段缺失的条目视为不在闭包内，构建必须失败而非静默跳过。
@@ -34,7 +34,7 @@
 ## 3 排序与去重
 
 - `info["file tree"]` 各层字典键一律按 **UTF-8 原始字节序**排列，不依赖插入顺序或枚举顺序。
-- 路径第一级为官方源主机名（小写、无端口），其余各级为百分号解码后的**原始 UTF-8 字符串**，不预编码。
+- 路径第一级为官方源主机名（小写；含非默认端口时为 `host:port`），其余各级为百分号解码后的**原始 UTF-8 字符串**，不预编码。
 - **同路径冲突裁决**：两条来源映射到同一路径但内容不同（SHA-1 不同）时，保留内容 SHA-1 十六进制字典序最小者，其余丢弃；SHA-1 相同则直接合并。该裁决只依赖内容，与遍历、下载、并发完成顺序无关。
 - 构建日志只用于诊断，不写入种子；不得把日志内容作为裁决输入。
 
@@ -61,26 +61,26 @@
 | `publisher-url` | 自由文本 | 不写 |
 | `md5sum` | 可选字段，实现是否写入与计算口径不一 | 不写 |
 | `encoding` | 编码声明写法依实现而异，与原始 UTF-8 存储冲突 | 不写 |
-| 顶层 `url-list` | provider 相关，随部署环境变化 | 不写 |
+| 顶层 `url-list` | provider 相关，随部署环境变化 | 打包器不写；发布环节可在策略产物之外注入（不参与确定性比对） |
 | 文件系统枚举顺序 | `readdir`／`os.listdir` 顺序依文件系统与平台而异，直接决定 `file tree` 键序 | 收集全部条目后按 UTF-8 字节序显式排序 |
-| 绝对路径 | 含构建机目录与用户名，跨机器不同 | `file tree` 只存第一级主机名与相对路径段 |
-| 主机名 | 构建机 hostname 若写入字段会随机器变化 | 只写来自上游 URL 的官方源主机名，不写构建机标识 |
+| 绝对路径 | 含构建机目录与用户名，跨机器不同 | `file tree` 只存第一级目录（`host` 或 `host:port`）与相对路径段 |
+| 主机名 | 构建机 hostname 若写入字段会随机器变化 | 只写来自上游 URL 的官方源主机（含非默认端口时为 `host:port`），不写构建机标识 |
 | 用户名 | 家目录、用户目录路径泄露构建环境 | 不写入任何字段 |
 | locale | 排序与大小写折叠受 locale 影响（如 Turkish `i`） | 一律按原始字节序比较，不用 locale 相关排序 |
 | 大小写折叠 | `str.lower()` 等依赖 Unicode 版本与实现 | 主机名按 ASCII 规则固定转小写，其余字符串原样保留 |
 | 并发顺序抖动 | 多线程下载／哈希完成顺序不固定，影响插入顺序 | 结果与完成顺序解耦：全部收集后统一排序、统一裁决 |
 
-## 6 policy 常量
+## 6 策略常量与参数
 
-| 常量 | 值 |
+| 项 | 值 |
 | :--- | :--- |
-| `piece length` | `65536`（64 KiB） |
+| `piece length` | 策略参数，推荐 `65536`（64 KiB），不强制；确定性比对要求实现采用相同取值 |
 | `meta version` | `2` |
 | `announce` | `https://tracker.nodest.one/announce`（固定常量） |
 | `announce-list` | 写；单层列表，含上述 `announce` |
 | `created by` | `NodeStone Packer`（固定常量，不带版本号） |
 | `creation date` | 不写 |
-| 顶层 `url-list` | 不写 |
+| 顶层 `url-list` | 打包器不写；发布环节可在策略产物之外注入（不参与确定性比对） |
 | `info["ns-schemes"]` | 缺省 `["https://"]`，写入 `info` |
 | `info["ns-mirrors"]` | 不写；镜像表放在 NSCL `web_seed_mirrors` |
 | 顶层 `piece layers` | 必写；无大于 `piece length` 的文件时写空字典 |
@@ -91,7 +91,8 @@
 
 - 打包器**必须**提供 `--print-infohash`：以十六进制小写输出 64 位 InfoHash。
 - 打包器**必须**提供 `--verify <torrent>`：重建 `info` 字节、校验 InfoHash 与 `piece layers` 完整性，报告通过或失败。
-- 跨实现一致性测试：同一 fixture 在两套实现各跑一次，比对 (a) InfoHash 字符串相等；(b) `.torrent` 文件 SHA-256 相等。两项同时相等才判定一致。
+- 跨实现一致性测试：同一 fixture 与同一策略参数在两套实现各跑一次，比对 (a) InfoHash 字符串相等；(b) `.torrent` 文件 SHA-256 相等。两项同时相等才判定一致。
+- 跨实现比对范围是 `ncp-pack-policy/1` 产出的字节；若发布环节在产物之外注入了顶层 `url-list`，比对须在注入前进行，或排除该字段。
 - 最小 2 文件 fixture 的构造方法（内容直接取字节字面量，无需下载）：
 
 | 文件（`file tree` 路径） | 内容 | 长度（字节） | SHA-256 |
@@ -118,7 +119,7 @@
 import hashlib
 
 BLOCK = 16384               # BEP-52 固定块大小
-PIECE_LENGTH = 65536        # policy 常量
+PIECE_LENGTH = 65536        # 推荐值；确定性比对要求双方参数相同
 FILES = {                   # 最小 2 文件 fixture
     "a.txt": b"hello\n",
     "b.txt": b"world\n",

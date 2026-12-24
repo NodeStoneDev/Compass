@@ -35,12 +35,12 @@
 1. **BitTorrent v2（BEP-52）基础格式**：
    * `info["meta version"]` 设为整数 `2`（`i2e`）。
    * `info["name"]` 设为大版本包标识符（如 `minecraft-1.20-full`、`minecraft-1.21-full`），不含路径分隔符 `/`。
-   * `info["piece length"]` 必须为 2 的幂且不小于 `16384`（BEP-52 硬性约束）；NCP 统一取 **`65536`（64 KiB）**，这是 `piece layers` 体积与单文件下载对齐浪费之间的实测最优取值（见《协议规范》§3.1 与 [PENDING.md](../PENDING.md) 的 P-5）。
+   * `info["piece length"]` 必须为 2 的幂且不小于 `16384`（BEP-52 硬性约束）；NCP 推荐取 **`65536`（64 KiB）**，但不强制，可按种子规模选用其它合规取值（见《协议规范》§3.1 与 [PENDING.md](../PENDING.md) 的 P-5）。
    * 种子顶层字典必须包含 `piece layers` 字典（即使所有文件均小于或等于 `piece length`，也须写入空字典 `12:piece layersde`）。
    * 种子唯一标识（`infohash`，即 BT v2 InfoHash）为 Bencode 编码后 `info` 字典的 SHA-256 值（64 位小写十六进制字符串）。
    * Bencode 字典的所有 Key 按原始字节序（Lexicographical Order）排序。
 2. **`info["file tree"]` 目录结构**：
-   * 文件在 `info["file tree"]` 中的**第一级目录固定为官方源经 NCP-URL 规范化（见《协议规范》§3.4）后的主机名（DNS 名或 IPv4，小写、不含端口）**。非默认端口或 IPv6 字面量无法作为第一级主机名，不能放入种子文件树。
+   * 文件在 `info["file tree"]` 中的**第一级目录固定为官方源经 NCP-URL 规范化（见《协议规范》§3.4）后的主机名（DNS 名或 IPv4，小写），含非默认端口时写作 `host:port`**。IPv6 字面量不能作为第一级主机名，不能放入种子文件树；`host:port` 的 `:` 在 Windows 等文件系统上不可移植，协议不禁止，以种子分发时由实现评估。
    * **后续各级目录与文件名存储百分号解码（Unescaped）后的原始 UTF-8 字符串**（不能将完整 URL 或百分号编码后的文件名直接作为扁平文件名写入，否则 BT 客户端发起 WebSeed 请求时会对 `%` 执行二次转义）。
    * 示例 1：`https://piston-meta.mojang.com/v1/packages/17c54eb33b5d4a8f9c04eb1234567890abcdef01/1.21.4.json`
      在 `file tree` 中的层级为：`piston-meta.mojang.com` -> `v1` -> `packages` -> `17c54eb33b5d4a8f9c04eb1234567890abcdef01` -> `1.21.4.json`。
@@ -50,8 +50,8 @@
      在 `file tree` 中的层级为：`resources.download.minecraft.net` -> `ab` -> `ab1234567890abcdef1234567890abcdef123456`。
 3. **WebSeed 信息写入规范（`info["ns-schemes"]`、NSCL 顶层 `web_seed_mirrors` 与 `url-list`）**：
    * **`info["ns-schemes"]`**：在 `info` 字典内写入官方源协议头列表（如 `["https://"]`）。
-   * **镜像表写在 NSCL 的 `web_seed_mirrors`**：镜像规则表是 NSCL 顶层字段，按 `file tree` 第一级主机名建键，支持前缀剥离（`strip`）与正则替换（`match`/`replace`）；种子内不写 `ns-mirrors`，镜像表不参与 InfoHash。规则语法见[协议规范](../PROTOCOL_SPECIFICATION.md)（§3.5 镜像源重写规则（NCP-Mirror）），实测可用的镜像配置见[推荐镜像源](../mirrors/RECOMMENDED_MIRRORS.md)。
-   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host>/<subpath>` 307 重定向至 `https://<host>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodest.one/`），可将其写入种子顶层 `url-list`，使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达镜像表），NCP 客户端不依赖它；若未部署该端点，则顶层不写入 `url-list`。
+   * **镜像表写在 NSCL 的 `web_seed_mirrors`**：镜像挂载表是 NSCL 顶层字段，按 `file tree` 第一级目录（`host` 或 `host:port`）建键，值为挂载项列表；每项含可选 `from`（默认 `""`）、必填 `to` 字符串数组（可为空数组，表示明确不镜像）和可选 `note`。对每个文件按 `subpath` 取最长匹配 `from` 的唯一挂载项，剥离 `from` 后将 `to` 中各基地址展开变量并拼成镜像 WebSeed URL；同一 host 内 `from` 不得重复。种子内不写 `ns-mirrors`，镜像表不参与 InfoHash。挂载表语法见[协议规范](../PROTOCOL_SPECIFICATION.md)（§3.5 镜像源挂载规则（NCP-Mirror）），实测可用的镜像配置见[推荐镜像源](../mirrors/RECOMMENDED_MIRRORS.md)。
+   * **顶层 `url-list`（可选，仅备用兼容）**：若服务端部署了将 `/<info.name>/<host[:port]>/<subpath>` 307 重定向至 `https://<host[:port]>/<subpath>` 的无状态 WebSeed 端点（如 `https://webseed.nodest.one/`），由发布环节在策略产物之外注入种子顶层 `url-list`（打包器不写该字段，见《确定性打包》），使未集成 NCP 引擎补丁的普通 BT 客户端也能直接从 Mojang 官方源下载。该端点只是普通 BT 客户端的备用兼容路径（流量全走网关、只支持官方源、无法表达镜像表），NCP 客户端不依赖它；若未部署该端点，则不注入 `url-list`。
 4. **Tracker、`.torrent` 直链与做种节点（Seeder）部署**：
    * 种子顶层写入 `announce` 及 `announce-list`（填入官方或镜像源的 Tracker 地址）。
    * 服务端将完整 `.torrent` 文件发布至 CDN 并在 `delivery.url` 中提供直链，同时在发布前确保 Seeder 节点已挂载该完整种子（含 `piece layers`）并处于做种状态。
@@ -63,9 +63,9 @@
 1. **先写 `info["file tree"]`，再从文件树重建 URL**（《协议规范》§3.4 规则 7）。上游原始 URL 仅用于决定文件树的路径段（逐段百分号解码后的原始 UTF-8）与 `ns-schemes`，不得直接对它做规范化后作为 NSFID 输入；否则上游预编码的非 unreserved 字符（如 `%2C`、`%2B`）会使服务端与客户端算出不同的键。
 2. 遍历已写入的 `info["file tree"]`，对每个文件取路径段 `[host, seg_1, seg_2, ...]`：第一级 `host` 不编码，其余各级按 NCP-URL 规则 3 逐段编码（保留 `A-Za-z0-9 - _ . ~ ! * ( )`，其余**大写** `%HH`），段间以字面 `/` 连接，再与 `ns-schemes` 中的协议头拼接为 `orig_url`。编码器必须与客户端逐字节一致，**不要**调用 `libtorrent` 的 `escape_path`（它输出小写 `%hh`，Base64 后会成为不同的键）。
 3. 将 `orig_url` 按 **RFC 4648** 进行标准 Base64 编码（UTF-8 字节流，保留末尾 `=` 填充，不换行），加上 `url:` 前缀得到 `NSFID`。
-4. 无法表示为 `url:` NSFID（带 Query/Fragment、非默认端口、IPv6、`%2F` 等）的资源，其投递方式由打包方选择（种子或 `assets.direct_file` 直出）。
+4. 无法表示为 `url:` NSFID（带 Query/Fragment、IPv6、`%2F` 等）的资源，其投递方式由打包方选择（种子或 `assets.direct_file` 直出）。
 
-参考实现（与《总览》§4 的客户端展开函数为同一段逻辑，服务端与客户端应共用同一份编码器实现）：
+参考实现（与《概览与最小实现》§2.4 的客户端展开函数为同一段逻辑，服务端与客户端应共用同一份编码器实现）：
 
 ```python
 import base64
@@ -103,16 +103,16 @@ def nsfid_from_file_tree(info: dict, segments: list[str]) -> tuple[str, str]:
 3. **递增 `revision` 与填写元数据**：
    * `filetype` 设为 `"nscl/v0.12"`。
    * `namespace` 设为当前命名空间（如 `"minecraft"`）。
-   * `revision` 在上一版已发布清单的基础上单调递增。
+   * `revision` 为非负整数、使用最短十进制表示（JSON 数字自然满足），在上一版已发布清单的基础上单调递增。
    * 填写构建节点标识 `generatedBy` 与 UTC 时间戳 `generateDate`（ISO 8601 格式）。
 4. **minisign 签名与发布**：
-   * 使用服务端私钥对生成的 `latest.json` 进行 minisign 签名，生成同路径的 `latest.json.<revision>.minisig`（`<revision>` 取清单顶层 `revision` 的十进制值）。**必须使用 ED 模式**（`minisign -S -H`，即 Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 模式客户端默认拒绝）。`trusted comment` 写入 `namespace:<namespace> revision:<revision> date:<generateDate>`，该注释由独立的 `global_sig` 保护，客户端会一并校验。
-   * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，将签名文件 `latest.json.<revision>.minisig` 与 `latest.json` 发布到 `/v012/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。发布顺序必须是**先写不可变的签名文件，再替换 `latest.json`**；同一 `revision` 的签名文件不得覆盖或删除。
+   * 使用服务端私钥对生成的 `latest.json` 进行 minisign 签名，生成同路径的 `latest.json.<revision>.minisig`（`<revision>` 取清单顶层 `revision` 的最短十进制表示）。**必须使用 ED 模式**（`minisign -S -H`，即 Ed25519 签名 BLAKE2b-512 预哈希值；legacy `Ed` 模式客户端默认拒绝）。`trusted comment` 必须包含 `<namespace>`，推荐完整格式为 `namespace:<namespace> revision:<revision> date:<generateDate>`，该注释由独立的 `global_sig` 保护；客户端校验 `global_sig` 并检查其中包含命名空间。
+   * 先将新增或更新的 `.torrent` 文件同步至对象存储/CDN 并通知 Seeder 挂载做种，确认可访问后，将签名文件 `latest.json.<revision>.minisig` 与 `latest.json` 发布到 `/v012/<namespace>/` 路径下（并在后台清理服务端已淘汰的旧 `.torrent` 做种任务）。服务端必须保证当前最新 `latest.json` 的 `revision` 对应的签名文件可获取；历史签名文件的保留与清单发布次序由实现自行决定。
 
 ## 5. 确定性打包
 
-打包器遵循策略标识 `ncp-pack-policy/1`：给定同一份上游输入集合与同一策略，任意实现、任意时间、任意机器产出的 `.torrent` 字节完全相同，InfoHash 自然相同。要点包括 Bencode 字典按原始字节排序、整数无前导零、`piece length` 固定 65536、禁止 `creation date` 等自由字段、顶层不写 `url-list`。打包器需提供 `--print-infohash` 与 `--verify`，跨实现用同一 fixture 比对 InfoHash 与 `.torrent` SHA-256；规范全文见[确定性打包](../DETERMINISTIC_PACKAGING.md)。
+打包器遵循策略标识 `ncp-pack-policy/1`：给定同一份上游输入集合与同一份策略配置（含 `piece length` 等策略参数），任意实现、任意时间、任意机器产出的 `.torrent` 字节完全相同，InfoHash 自然相同。要点包括 Bencode 字典按原始字节排序、整数无前导零、`piece length` 由策略参数给出（推荐 65536，不强制）、禁止 `creation date` 等自由字段、打包器不写顶层 `url-list`（发布环节在策略产物之外的注入不属于策略产物）。打包器需提供 `--print-infohash` 与 `--verify`，跨实现用同一 fixture 与同一策略参数比对 InfoHash 与 `.torrent` SHA-256；规范全文见[确定性打包](../DETERMINISTIC_PACKAGING.md)。
 
 ## 6. ModLoader 命名空间
 
-命名空间在 `minecraft` 之外还包括 `modloader_fabric`、`modloader_forge`、`modloader_neoforge`（命名约定 `modloader_<loader>`）。一个 `latest.json` 只服务一个命名空间，每个命名空间一个 Provider，共用一个 Client；ModLoader 按 MC 版本打包为 `fabric-<mc>-full`、`forge-<mc>-full`、`neoforge-<mc>-full`，跨命名空间不去重。打包粒度与发布策略见[命名空间](../NAMESPACES.md)。
+命名空间在 `minecraft` 之外还包括 `modloader_fabric`、`modloader_forge`、`modloader_neoforge`（命名约定 `modloader_<loader>`）。一个 `latest.json` 只服务一个命名空间，每个命名空间一个 Provider，共用一个 Client；ModLoader 按单版本粒度打包为 `fabric-<mc>-<loader>`、`forge-<mc>-<ver>`、`neoforge-<mc>-<ver>` 并只做热门，种子之间不去重（含同一命名空间的不同种子之间），长尾版本不做种子。打包粒度与发布策略见[命名空间](../NAMESPACES.md)。

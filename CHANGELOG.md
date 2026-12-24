@@ -4,24 +4,44 @@ NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 an
 
 ## v0.12.0（草案）
 
-镜像表从种子内移到 NSCL、镜像规则支持前缀剥离与正则、`delivery.url` 支持变量、新增确定性打包规范与 ModLoader 命名空间策略。
+镜像表从种子内移到 NSCL 并改为按主机最长前缀挂载表、`delivery.url` 支持变量、NCP-URL 接受非默认端口、新增确定性打包规范与 ModLoader 命名空间策略。
 
 ### 新增
 
-- **NSCL 顶层 `web_seed_mirrors`**：描述上游资源源的镜像表，不参与 InfoHash；规则语法与 Kind A / Kind B 支持范围见[协议规范](docs/PROTOCOL_SPECIFICATION.md)与[推荐镜像源](docs/mirrors/RECOMMENDED_MIRRORS.md)。
-- **`delivery.url` 变量展开**：支持 `${PROVIDER_URL}` 等五个变量与 `$$`，未知变量丢弃并重新校验，见[协议规范](docs/PROTOCOL_SPECIFICATION.md)与[客户端推荐实现](docs/minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)。
-- **确定性打包规范**：`ncp-pack-policy/1` 定义跨实现字节一致的 `.torrent` 产出规则与校验方法，见[确定性打包](docs/DETERMINISTIC_PACKAGING.md)。
+- **NSCL 顶层 `web_seed_mirrors`**：描述上游资源源的镜像挂载表，不参与 InfoHash；按主机以 `from`/`to`/`note` 挂载项做最长前缀匹配，见[协议规范](docs/PROTOCOL_SPECIFICATION.md)与[推荐镜像源](docs/mirrors/RECOMMENDED_MIRRORS.md)；已否决的旧版 Kind A / Kind B 规则集与未采纳的冻结前审查建议分别记录在[待解决问题](docs/PENDING.md)的 P-7、P-8。
+- **`delivery.url` 变量展开**：支持 `${PROVIDER_URL}`、`${MANIFEST_URL}`、`${NAMESPACE}`、`${REVISION}` 四个变量与 `$$`；其中 `${PROVIDER_URL}`、`${MANIFEST_URL}` 按预配置的原始 Provider 根地址计算，不取重定向后的 URL，`${NAMESPACE}`、`${REVISION}` 取清单字段；未知变量丢弃并重新校验，见[协议规范](docs/PROTOCOL_SPECIFICATION.md)与[客户端推荐实现](docs/minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)。
+- **确定性打包规范**：`ncp-pack-policy/1` 在同一策略配置下定义跨实现字节一致的 `.torrent` 产出规则与校验方法，见[确定性打包](docs/DETERMINISTIC_PACKAGING.md)。
 - **ModLoader 命名空间策略**：新增 `modloader_fabric` / `modloader_forge` / `modloader_neoforge` 及打包粒度，见[命名空间与 ModLoader](docs/NAMESPACES.md)。
 
 ### 变更
 
+- **`provider.urls` 明确为 Provider 根地址**：只写协议、主机（可含端口）与可选路径前缀，客户端自行追加 `/v012/<namespace>/latest.json`；不再把完整 `latest.json` 路径写进配置，见[总览](docs/OVERVIEW.md)与[命名空间](docs/NAMESPACES.md)。
+- **NCP-URL 接受非默认端口**：`http`/`https` URL 的默认端口（http `:80`、https `:443`）删除，其余非默认端口保留，不再视为不可规范化；种子 `file tree` 第一级对应写作 `host:port`，IPv6 字面量仍不可规范化。
+- **`piece length` 仅推荐 `65536`**：不再强制固定值，作为策略参数参与确定性打包；比对双方需使用相同策略参数，见[待解决问题](docs/PENDING.md)的 P-5。
+- **`assets.direct_file.<hash>` 新增可选 `size` 字段**：表示直出文件的字节数，省略表示未知。
 - **镜像表不再写入种子**：服务端改为在 NSCL 写 `web_seed_mirrors`，见[服务端推荐实现](docs/minecraft/SERVER_RECOMMENDED_IMPLEMENTATION.md)；改镜像不再触发 InfoHash 变化，churn 仅剩内容变化，见[待解决问题](docs/PENDING.md)。
-- **客户端改从 NSCL 读镜像规则**：`web_seed_mirrors` 为主路径，`info["ns-mirrors"]` 字符串前缀形态仅作 legacy 回退，见[客户端推荐实现](docs/minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)。
+- **客户端改从 NSCL 读镜像挂载表**：`web_seed_mirrors` 为主路径，`info["ns-mirrors"]` 字符串前缀形态仅作 legacy 回退，见[客户端推荐实现](docs/minecraft/CLIENT_RECOMMENDED_IMPLEMENTATION.md)。
+- **`revision` 明确为非负整数、最短十进制表示**：且必须是 JSON 整数词法（无小数点、无指数、无引号、无负号），不满足即清单无效。
+- **URL 变量展开补充边界**：单遍替换不递归、`$$` 优先匹配为字面 `$`；展开结果仍含 `${`（含 `$$` 转义、非法或未终止占位符、变量值自带）即该 URL 无效。
+- **`ns-schemes` 多项时 `url:` NSFID 只取第一项**：其余项仅用于官方源 WebSeed，每文件只产生一条 NSFID。
+- **`web_seed_mirrors` 补充类型错误处置**：顶层非对象视为缺省（各键视为缺失，legacy 回退照常适用）；某 host 值非数组（含 `null`）为该 host 列表无效且不回退 legacy；`note` 类型不符归入列表无效；`from` 以 `/` 开头、含空段或 `.`/`..` 段视为永不匹配。
+- **NCP-URL 规则 2 拒绝空路径段**：`file tree` 不出现 `""` 叶子键。
+- **镜像 URL 与官方源 URL 一并去重**。
+- **顶层 `url-list` 明确为策略产物之外的发布环节注入**：打包器不写、确定性比对不含该字段，见[确定性打包](docs/DETERMINISTIC_PACKAGING.md)。
+- **删除协议正文中的规范性表述**：「遇 401/403/404/410 刷新 `latest.json` 后重试一次」与「直接切换下一个源」不再写入协议正文，刷新与换源属 SDK 或部署实现，与[待解决问题](docs/PENDING.md)的 P-8.6 一致。
+- **ModLoader 种子改为单版本粒度、只做热门**：`<loader>-<mc>-<ver>`，每个 (MC 版本, 当前热门加载器版本) 一颗种子；Fabric 50、Forge 64、NeoForge 24，合计 138 颗；热门集合变化时撤销旧种子、发布新种子，见[命名空间与 ModLoader](docs/NAMESPACES.md) §3/§8。
+- **ModLoader 长尾不做种、不进清单**：长尾版本不写入 `assets.torrents` 与 `assets.direct_file`，应用层按上游元数据走普通 HTTP 下载、完整性校验归应用层；`direct_file` 只服务 `nsci` 与 manifest 小清单，见[命名空间与 ModLoader](docs/NAMESPACES.md) §10 与[待解决问题](docs/PENDING.md)的 P-9。
+- **记录上游镜像清单**：Forge `install_profile.json` 的 `mirrorList` 为 `https://files.minecraftforge.net/mirrors-2.0.json`，NeoForge 为 `https://mirrors.neoforged.net`，可供客户端可选读取。
 
 ### 不兼容
 
 - **`filetype` 改为 `nscl/v0.12`**：清单路径改为 `/v012/<namespace>/`；v0.11 客户端不会解析 v0.12 清单，`/v011/` 与 `/v012/` 可并行发布，迁移策略见[待解决问题](docs/PENDING.md)的 P-6。
-- **清单签名文件改为 `latest.json.<revision>.minisig`**：签名文件与清单 `revision` 一一对应且不可变；客户端只可用未经验证的顶层 `revision` 定位签名文件，验签通过前不得信任清单其它字段；服务端须先写签名文件再替换 `latest.json`，消除签名与清单更新不同步的窗口。v0.11 的 `latest.json.minisig` 保持不变。
+- **清单签名文件改为 `latest.json.<revision>.minisig`**：客户端只可用未经验证的顶层 `revision` 定位签名文件，验签通过前不得信任清单其它字段；服务端须保证当前最新 `latest.json` 有与其 `revision` 对应的签名文件，历史签名文件的保留与清单发布次序由实现自行决定。v0.11 的 `latest.json.minisig` 保持不变。
+
+### 文档修正
+
+- **示例修正**：§4 的 BT v2 Bencode 对照长度前缀（`37:`→`35:`）与 `created by` 固定常量；`raw_kv` 键域名（Base64 中的 `cdn.nodestone.io` → `cdn.nodest.one`，v0.11.1/v0.11.2 声称的 6 处统一遗漏了这一处）；§4 示例不再示范 piston 类镜像挂载。
+- **文档修正**：OVERVIEW 锚点、协议 §2.1 编号、PENDING 引用、CLIENT 散文与代码一致、SERVER 引用、§3.5 步骤 3 的校验引用、legacy 回退路径校验、OVERVIEW 文档索引、P-5 标题、P-8.7 措辞、IDNA 读取侧说明、`direct_file.size` 的客户端行为。
 
 ## v0.11.2 — 2026-12-06
 
