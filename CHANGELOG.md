@@ -2,7 +2,7 @@
 
 NodeStone Compass Protocol（NCP）的版本变更记录。旧版本均已打 annotated tag。
 
-## v0.12.0（草案）
+## v0.12.0 — 2026-12-24
 
 镜像表从种子内移到 NSCL 并改为按主机最长前缀挂载表、`delivery.url` 支持变量、NCP-URL 接受非默认端口、新增确定性打包规范与 ModLoader 命名空间策略。
 
